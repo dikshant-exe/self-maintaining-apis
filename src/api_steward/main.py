@@ -1,0 +1,463 @@
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from api_steward.detector import Detector
+from api_steward.models import (
+    EventAccepted,
+    EventBatch,
+    EventBatchAccepted,
+    IncidentOut,
+    RecommendationOut,
+    RequestEvent,
+    ServiceStatus,
+)
+from api_steward.otlp import parse_otlp_traces
+from api_steward.settings import settings
+from api_steward.store import Store
+
+settings.ensure_data_directory()
+store = Store(settings.database_path)
+detector = Detector(store, settings)
+
+app = FastAPI(
+    title="API Steward",
+    summary="A policy-governed API reliability engine",
+    version="0.2.0",
+    description=(
+        "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
+        "SLO burn calculations, incident evidence and simulated actions. "
+        "Live infrastructure changes are not enabled."
+    ),
+)
+
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("API_STEWARD_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    """Liveness: process is responding. Does not imply the database is ready."""
+    return {"status": "ok", "service": "api-steward"}
+
+
+@app.get("/ready")
+def readiness() -> dict[str, str]:
+    """Readiness: the API can open its configured database."""
+    try:
+        with store.connect() as db:
+            db.execute("SELECT 1").fetchone()
+    except Exception as exc:  # pragma: no cover - exercised when the DB is unavailable
+        raise HTTPException(status_code=503, detail="Database is not ready") from exc
+    return {"status": "ready", "database": "available"}
+
+
+def _evaluate_services(service_names: set[str]) -> int:
+    now = datetime.now(timezone.utc)
+    for service_name in service_names:
+        detector.evaluate(service_name, now=now)
+    return sum(store.active_incident_count(service_name) for service_name in service_names)
+
+
+@app.post("/v1/events", response_model=EventAccepted, status_code=202)
+def ingest_event(event: RequestEvent) -> EventAccepted:
+    inserted = store.insert_event(event)
+    evaluation = detector.evaluate(event.service, now=datetime.now(timezone.utc))
+    return EventAccepted(
+        accepted=True,
+        duplicate=not inserted,
+        event_id=event.event_id,
+        active_incidents=int(evaluation["active_incidents"]),
+    )
+
+
+@app.post("/v1/events/batch", response_model=EventBatchAccepted, status_code=202)
+def ingest_event_batch(batch: EventBatch) -> EventBatchAccepted:
+    inserted = store.insert_events(batch.events)
+    services = {event.service for event in batch.events}
+    active_incidents = _evaluate_services(services)
+    return EventBatchAccepted(
+        accepted=inserted,
+        duplicates=len(batch.events) - inserted,
+        active_incidents=active_incidents,
+    )
+
+
+@app.post("/v1/otlp/v1/traces", status_code=200)
+async def ingest_otlp_traces(request: Request) -> dict[str, Any]:
+    """Accept OTLP/HTTP JSON trace exports from an OpenTelemetry Collector.
+
+    The receiver intentionally maps SERVER spans only and retains a strict
+    attribute allowlist. Configure the Collector exporter with encoding: json.
+    """
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            declared_length = int(content_length)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from exc
+        if declared_length < 0 or declared_length > settings.max_otlp_body_bytes:
+            raise HTTPException(status_code=413, detail="OTLP request exceeds the configured size limit")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > settings.max_otlp_body_bytes:
+            raise HTTPException(status_code=413, detail="OTLP request exceeds the configured size limit")
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Expected a valid OTLP JSON request") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="OTLP request must be a JSON object")
+    if "resourceSpans" in payload and not isinstance(payload["resourceSpans"], list):
+        raise HTTPException(status_code=400, detail="OTLP resourceSpans must be an array")
+
+    parsed = parse_otlp_traces(payload)
+    inserted = store.insert_events(parsed.events)
+    services = {event.service for event in parsed.events}
+    _evaluate_services(services)
+    # Keep the response compatible with the OTLP ExportTraceServiceResponse schema.
+    # Client spans are intentionally ignored, not rejected, because they are outside
+    # this receiver's server-request SLI scope.
+    if parsed.rejected_spans:
+        return {
+            "partialSuccess": {
+                "rejectedSpans": str(parsed.rejected_spans),
+                "errorMessage": "Some spans could not be mapped to normalized HTTP server events.",
+            }
+        }
+    return {}
+
+
+@app.get("/v1/services/{service}/status", response_model=ServiceStatus)
+def service_status(service: str) -> ServiceStatus:
+    result = detector.evaluate(service)
+    if result["sample_count"] < settings.minimum_samples:
+        health_state = "insufficient_data"
+    elif result["active_incidents"]:
+        health_state = "degraded"
+    else:
+        health_state = "healthy"
+    return ServiceStatus(
+        service=service,
+        health=health_state,
+        sample_count=int(result["sample_count"]),
+        error_rate_5xx=result["error_rate_5xx"],
+        p95_latency_ms=result["p95_latency_ms"],
+        active_incidents=int(result["active_incidents"]),
+    )
+
+
+def slo_summary(service: str, now: datetime | None = None) -> dict[str, Any]:
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    since = current - timedelta(days=settings.slo_window_days)
+    summary = store.summary_since(since, service=service, until=current)
+    request_count = summary["request_count"]
+    errors = summary["errors_5xx"]
+    error_rate = errors / request_count if request_count else None
+    allowed_error_rate = 1 - settings.availability_slo
+    burn_rate = error_rate / allowed_error_rate if error_rate is not None and allowed_error_rate > 0 else None
+    budget_remaining = (
+        max(0.0, 1.0 - (error_rate / allowed_error_rate)) * 100
+        if error_rate is not None and allowed_error_rate > 0
+        else None
+    )
+    return {
+        "service": service,
+        "availability_target": settings.availability_slo,
+        "window_days": settings.slo_window_days,
+        "request_count": request_count,
+        "errors_5xx": errors,
+        "observed_availability": 1 - error_rate if error_rate is not None else None,
+        "error_rate_5xx": error_rate,
+        "error_budget_remaining_percent": round(budget_remaining, 2) if budget_remaining is not None else None,
+        "burn_rate": round(burn_rate, 2) if burn_rate is not None else None,
+        "calculated_at": current.isoformat(),
+    }
+
+
+@app.get("/v1/services/{service}/slo")
+def service_slo(service: str) -> dict[str, Any]:
+    return slo_summary(service)
+
+
+@app.get("/v1/services/{service}/routes")
+def service_routes(
+    service: str,
+    window_hours: int = Query(default=24, ge=1, le=168),
+) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=window_hours)
+    return store.route_summaries_since(service, since, until=now)
+
+
+def incident_to_model(row: Any) -> IncidentOut:
+    try:
+        details = json.loads(row["details"])
+    except (TypeError, json.JSONDecodeError):
+        details = {"raw": str(row["details"])}
+    return IncidentOut(
+        id=int(row["id"]),
+        service=row["service"],
+        kind=row["kind"],
+        severity=row["severity"],
+        status=row["status"],
+        title=row["title"],
+        details=details if isinstance(details, dict) else {"value": details},
+        opened_at=datetime.fromisoformat(row["opened_at"]),
+        last_seen_at=datetime.fromisoformat(row["last_seen_at"]),
+        resolved_at=datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
+    )
+
+
+@app.get("/v1/incidents", response_model=list[IncidentOut])
+def list_incidents(service: str | None = Query(default=None, max_length=128)) -> list[IncidentOut]:
+    return [incident_to_model(row) for row in store.list_incidents(service)]
+
+
+@app.get("/v1/incidents/{incident_id}", response_model=IncidentOut)
+def get_incident(incident_id: int) -> IncidentOut:
+    row = store.get_incident(incident_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incident_to_model(row)
+
+
+@app.get("/v1/incidents/{incident_id}/recommendation", response_model=RecommendationOut)
+def get_recommendation(incident_id: int) -> RecommendationOut:
+    row = store.get_incident(incident_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    details = json.loads(row["details"])
+    if row["kind"] == "high_5xx_rate":
+        observed = details.get("error_rate_5xx")
+        threshold = details.get("threshold")
+        recommendation = (
+            f"The service recorded a {float(observed) * 100:.1f}% 5xx rate against a "
+            f"{float(threshold) * 100:.1f}% detector threshold. Compare the incident start "
+            "with recent releases, then inspect dependency failures, timeouts and structured "
+            "logs. Use the service owner's tested rollback procedure only after confirming "
+            "a causal release change."
+        )
+    else:
+        observed = details.get("p95_latency_ms")
+        threshold = details.get("threshold_ms")
+        recommendation = (
+            f"The observed p95 latency is {float(observed):.0f} ms against a "
+            f"{float(threshold):.0f} ms threshold. Compare route-level latency and dependency "
+            "spans; inspect database pool wait, queue age and downstream timeouts before "
+            "selecting a mitigation."
+        )
+
+    return RecommendationOut(
+        incident_id=incident_id,
+        recommendation=recommendation,
+        prohibited_automatic_actions=[
+            "restart or scale production services without an explicitly configured adapter and approval",
+            "modify customer data or database schemas",
+            "change authentication, authorization, firewall or network policies",
+            "deploy or roll back code automatically",
+        ],
+    )
+
+
+@app.post("/v1/incidents/{incident_id}/actions/dry-run", status_code=202)
+def dry_run_action(
+    incident_id: int,
+    action_name: str = Query(default="notify_owner", max_length=64),
+) -> dict[str, Any]:
+    row = store.get_incident(incident_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if action_name != "notify_owner":
+        raise HTTPException(status_code=400, detail="Only the notify_owner simulation is available")
+    action_id = store.create_dry_run(incident_id, action_name)
+    return {
+        "action_id": action_id,
+        "incident_id": incident_id,
+        "action_name": action_name,
+        "status": "simulated",
+        "executed": False,
+        "message": "Simulation recorded. No external notification or production change occurred.",
+    }
+
+
+@app.get("/v1/actions")
+def list_actions() -> list[dict[str, Any]]:
+    return [dict(row) for row in store.list_dry_runs()]
+
+
+@app.get("/v1/overview")
+def dashboard_overview(
+    window_hours: int = Query(default=24, ge=1, le=168),
+) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=window_hours)
+    summary = store.summary_since(since, until=now)
+    services = []
+    for item in store.service_summaries_since(since, until=now):
+        evaluated = detector.evaluate(item["service"], now=now)
+        if int(evaluated["sample_count"]) < settings.minimum_samples:
+            health_state = "insufficient_data"
+        elif int(evaluated["active_incidents"]):
+            health_state = "degraded"
+        else:
+            health_state = "healthy"
+        services.append({
+            **item,
+            "health": health_state,
+            "sample_count": int(evaluated["sample_count"]),
+            "error_rate_5xx": evaluated["error_rate_5xx"],
+            "p95_latency_ms": evaluated["p95_latency_ms"],
+            "active_incidents": int(evaluated["active_incidents"]),
+            "slo": slo_summary(item["service"], now),
+        })
+
+    active_incidents = [
+        incident_to_model(row).model_dump(mode="json")
+        for row in store.list_incidents()
+        if row["status"] == "open"
+    ]
+    total = summary["request_count"]
+    errors = summary["errors_5xx"]
+    return {
+        "generated_at": now.isoformat(),
+        "window_hours": window_hours,
+        "summary": {
+            **summary,
+            "error_rate_5xx": round(errors / total, 4) if total else None,
+            "service_count": len(services),
+            "healthy_services": sum(1 for item in services if item["health"] == "healthy"),
+            "degraded_services": sum(1 for item in services if item["health"] == "degraded"),
+            "active_incidents": len(active_incidents),
+        },
+        "timeline": store.timeline_since(since, bucket_count=24),
+        "services": services,
+        "incidents": active_incidents[:8],
+        "actions": [dict(row) for row in store.list_dry_runs()[:8]],
+    }
+
+
+@app.get("/v1/services")
+def list_services(window_hours: int = Query(default=24, ge=1, le=168)) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=window_hours)
+    result = []
+    for item in store.service_summaries_since(since, until=now):
+        evaluated = detector.evaluate(item["service"], now=now)
+        if int(evaluated["sample_count"]) < settings.minimum_samples:
+            health_state = "insufficient_data"
+        elif int(evaluated["active_incidents"]):
+            health_state = "degraded"
+        else:
+            health_state = "healthy"
+        result.append({
+            **item,
+            "health": health_state,
+            "sample_count": int(evaluated["sample_count"]),
+            "error_rate_5xx": evaluated["error_rate_5xx"],
+            "p95_latency_ms": evaluated["p95_latency_ms"],
+            "active_incidents": int(evaluated["active_incidents"]),
+            "slo": slo_summary(item["service"], now),
+        })
+    return result
+
+
+@app.get("/v1/events")
+def list_events(
+    service: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "event_id": row["event_id"],
+            "service": row["service"],
+            "route": row["route"],
+            "method": row["method"],
+            "status_code": int(row["status_code"]),
+            "latency_ms": float(row["latency_ms"]),
+            "observed_at": row["observed_at"],
+        }
+        for row in store.list_recent_events(
+            limit=limit, service=service, until=datetime.now(timezone.utc)
+        )
+    ]
+
+
+@app.get("/v1/config")
+def read_configuration() -> dict[str, Any]:
+    """Expose non-secret runtime policy values for the local dashboard."""
+    return {
+        "version": app.version,
+        "detection_window_seconds": settings.detection_window_seconds,
+        "minimum_samples": settings.minimum_samples,
+        "error_rate_threshold": settings.error_rate_threshold,
+        "p95_latency_threshold_ms": settings.p95_latency_threshold_ms,
+        "availability_slo": settings.availability_slo,
+        "slo_window_days": settings.slo_window_days,
+        "max_otlp_body_bytes": settings.max_otlp_body_bytes,
+        "live_actions_enabled": False,
+        "authentication_enabled": False,
+    }
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics() -> Response:
+    """Expose bounded-window gauges for scraping by Prometheus or an OTel Collector."""
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(seconds=settings.detection_window_seconds)
+    services = store.service_summaries_since(since, until=now)
+    lines = [
+        "# HELP api_steward_window_requests Requests observed in the detector window.",
+        "# TYPE api_steward_window_requests gauge",
+        "# HELP api_steward_window_5xx_ratio 5xx ratio in the detector window.",
+        "# TYPE api_steward_window_5xx_ratio gauge",
+        "# HELP api_steward_window_average_latency_ms Mean request latency in milliseconds.",
+        "# TYPE api_steward_window_average_latency_ms gauge",
+        "# HELP api_steward_active_incidents Number of currently open incidents for a service.",
+        "# TYPE api_steward_active_incidents gauge",
+    ]
+    for item in services:
+        service_name = item["service"]  # validated to a Prometheus-safe service identifier
+        count = item["request_count"]
+        error_ratio = item["errors_5xx"] / count if count else 0
+        lines.extend([
+            f'api_steward_window_requests{{service="{service_name}"}} {count}',
+            f'api_steward_window_5xx_ratio{{service="{service_name}"}} {error_ratio:.6f}',
+            f'api_steward_window_average_latency_ms{{service="{service_name}"}} {item["average_latency_ms"]:.3f}',
+            f'api_steward_active_incidents{{service="{service_name}"}} {store.active_incident_count(service_name)}',
+        ])
+    return Response("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
+frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
+if (frontend_dir / "index.html").is_file():
+    app.mount("/static", StaticFiles(directory=frontend_dir), name="static")
+    documentation_dir = frontend_dir.parent / "docs"
+    if documentation_dir.is_dir():
+        app.mount("/project-docs", StaticFiles(directory=documentation_dir), name="project-docs")
+
+    @app.get("/", include_in_schema=False)
+    def dashboard() -> FileResponse:
+        return FileResponse(frontend_dir / "index.html")

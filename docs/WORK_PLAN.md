@@ -1,0 +1,71 @@
+# Work plan
+
+## Operating rules
+- Work in small, reviewable milestones. Files existing does not mean a milestone is done.
+- Every feature needs acceptance criteria, tests, observability and a rollback/disable path where relevant.
+- Keep detection deterministic. AI is an optional investigator, never the policy authority.
+- Default to local development and zero paid services. Do not add a paid API dependency to the core.
+- Do not add production write permissions until adapter design, threat model and tests are reviewed.
+
+## Workstreams
+
+### A. Product and customer research
+1. Interview developers operating small APIs.
+2. Ask about the last real API incident, alert sources, response process and recovery actions.
+3. Record current tools and costs; do not lead users toward our idea.
+4. Test install preference: middleware, sidecar/agent or hosted endpoint.
+5. Choose the first integration from evidence.
+Deliverables: interview notes, ranked pain points, segment decision and scope revision.
+
+### B. Reliability core
+1. Stabilize event schema and time semantics.
+2. Initial environment-configured 5xx-based SLO and error-budget estimate implemented.
+3. Implement multi-window burn-rate alerts and per-service SLO overrides.
+4. Route-template summaries implemented with a bounded top-100 route view.
+5. Add event retention and database migrations.
+Deliverables: deterministic detector, evidence-rich incidents and unit/property tests.
+
+### C. Telemetry and contracts
+1. OTLP/HTTP JSON trace receiver for HTTP server spans implemented.
+2. Collector configuration and FastAPI instrumentation setup guide implemented.
+3. Parse OpenAPI documents and validate only safe, explicitly configured operations.
+4. Add contract drift and response-schema checks.
+5. Implement redaction and telemetry sampling controls.
+Deliverables: working local demo with real OTel spans and API contract checks.
+
+### D. Incident intelligence
+1. Build service/dependency graph from traces.
+2. Correlate deployment/change events with incident starts.
+3. Group duplicate alerts into one incident.
+4. Attach metrics, traces and runbook references.
+5. Add optional LLM explanation after the evidence packet is stable.
+Deliverables: incident timeline and evidence-backed diagnosis.
+
+### E. Remediation control plane
+1. Define typed actions, permissions and risk classes.
+2. Build policy evaluation separately from the LLM.
+3. Add precondition checks, dry-run, approval, idempotency and locks.
+4. Add kill switch and emergency disable.
+5. Add action runner with timeouts and durable audit.
+6. Require postcondition verification and an abort/rollback procedure.
+7. Start with one test-environment integration, never broad admin credentials.
+Deliverables: safe simulator first, then one restricted adapter.
+
+### F. Product UX
+1. Service overview: status, SLO, traffic, error rate and p95.
+2. Incident view: impact, timeline, evidence, likely causes and confidence.
+3. Recovery preview: exact action, scope, risk, permissions, expected outcome and abort plan.
+4. Approval panel and kill switch.
+5. Verification view: before/after signals and final outcome.
+Deliverables: a simple interface that makes system state and action risk obvious.
+
+## Immediate next tasks
+1. Add authenticated OTLP/API ingestion with per-service quotas and cardinality controls before any non-local deployment.
+2. Validate the authored Compose stack on a Docker-capable host and automate a smoke test in CI.
+3. Add trace/dependency correlation without persisting sensitive span attributes.
+4. Create a typed policy simulator with preconditions, approval expiry, idempotency, durable audit and verification windows.
+5. Add retention and migrations before positioning SQLite as a long-lived deployment store.
+6. Validate the problem with real API operators before expanding the feature surface.
+
+## Definition of done
+A task is done only when code, tests, documentation, failure behavior and acceptance evidence agree. A green test suite is necessary but not sufficient for production readiness.

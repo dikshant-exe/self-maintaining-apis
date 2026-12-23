@@ -1,0 +1,57 @@
+# Test strategy
+
+## Unit tests
+- Event validation, timezone handling and strict field rejection.
+- Percentile calculation and rolling-window boundaries.
+- Error-rate and latency threshold crossings.
+- Insufficient-data behavior.
+- Incident deduplication, updates and resolution.
+- Policy decisions and risk classification (future).
+
+## API integration tests
+- Event ingest and idempotency.
+- Service status and incident lifecycle.
+- Recommendation response.
+- Dry-run action records executed=false.
+- Unknown actions are rejected.
+- Unknown incident IDs return 404.
+
+## Security tests
+- Extra fields such as authorization headers and request bodies are rejected.
+- Oversized event values are rejected.
+- Future URL probes reject private, loopback, link-local and metadata destinations.
+- Future redirect and DNS-rebinding cases are tested.
+- LLM prompt-injection strings remain data and cannot trigger tools.
+- Action execution requires valid policy and approval; expired or altered approvals fail.
+
+## Failure and chaos tests (later milestones)
+- SQLite unavailable or locked.
+- Telemetry delayed, duplicated, out of order or dropped.
+- Detector restarts while incidents are open.
+- Action adapter timeout, partial success and repeated invocation.
+- Verification fails after an action.
+- Kill switch during a queued action.
+- Control plane unavailable while customer API remains online.
+
+## Release gates
+- All tests pass in CI.
+- No critical/high security findings remain unexplained.
+- No production-write action is enabled by default.
+- Installation and rollback are reproducible.
+- README accurately describes implemented vs planned features.
+
+## Implemented v0.2.0 regression coverage
+- Batch ingestion counts accepted and duplicate event IDs correctly.
+- Raw query strings and far-future timestamps are rejected.
+- OTLP/HTTP JSON maps HTTP server spans, ignores client spans and does not persist arbitrary headers.
+- Invalid JSON and non-array resourceSpans are rejected.
+- SLO endpoint calculates observed 5xx-based availability, remaining budget and burn rate.
+- Prometheus scrape endpoint exposes windowed per-service gauges.
+- Readiness checks database availability; FastAPI serves the dashboard root.
+- Controlled demo service returns synthetic 503s and enforces a hard delay cap.
+- Future-clock-skew events are excluded from current dashboards and SLO windows.
+- Incident last-seen time tracks telemetry evidence, not control-plane polling.
+- OTLP body limits are enforced while streaming.
+- NaN and infinite p95 latency thresholds are rejected.
+
+Still missing: authenticated ingestion, per-service rate/cardinality quotas, retention, migrations, large-volume/soak tests, Collector retry/backpressure validation, trace dependency correlation and any live action adapter. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.

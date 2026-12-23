@@ -1,0 +1,51 @@
+# Initial threat model
+
+## Assets
+- API telemetry and service metadata.
+- Service credentials and integration tokens.
+- Action policies and approvals.
+- Incident and action audit history.
+- Customer availability and data integrity.
+
+## Trust boundaries
+1. Customer service to telemetry collector/control plane.
+2. External telemetry or LLM provider to evidence processor.
+3. Human operator to approval API/UI.
+4. Control plane to infrastructure adapter.
+5. Probe runner to configured API target.
+
+## Main threats and controls
+| Threat | Potential impact | Initial control / future requirement |
+|---|---|---|
+| SSRF through user-supplied monitor URL | Access to internal metadata/private services | No arbitrary URL probing in prototype; future strict target registration, DNS/IP validation, redirect restrictions and egress policy |
+| Credential leakage in telemetry | Account compromise | Never accept/store credentials or auth headers; redact before persistence/export |
+| Malicious or malformed telemetry | Resource exhaustion or false incidents | Strict schema, payload limits, rate limits, event-size caps and per-service quotas |
+| High-cardinality route labels | Storage and memory exhaustion | Require route templates, cap label length/cardinality and aggregate unknown routes |
+| Duplicate/replayed events | Incorrect SLI and repeated action | Idempotency keys, time-window checks and action locks |
+| Prompt injection in logs/error text | LLM follows hostile instructions | Treat telemetry as untrusted data; no direct tool execution; strict typed outputs |
+| Compromised integration token | Unauthorized infrastructure changes | Least privilege, scoped service accounts, rotation and adapter-specific permissions |
+| False-positive remediation | Outage or data loss | Dry-run, risk class, approval, rate limits, verification and stop switch; no production action in MVP |
+| Control plane outage | Loss of monitoring visibility | Customer API remains independent; fail closed for actions and preserve telemetry where possible |
+| Cross-tenant data exposure | Confidentiality breach | Tenant-scoped queries, authorization tests, database isolation and audit review before hosted multi-tenancy |
+
+## Security baseline
+- Authentication before multi-user or network-exposed deployment.
+- TLS for network transport.
+- No secrets in logs or event schemas.
+- Explicit CORS policy for browser UI.
+- Dependency updates and secret scanning in CI.
+- Audit log for all approvals and actions.
+- Separate read and write credentials.
+- Safe defaults: no action adapter installed or enabled by default.
+
+## OTLP ingestion risks and current controls
+| Threat | Risk | Current handling / remaining work |
+|---|---|---|
+| Oversized OTLP export | Memory/CPU exhaustion | Request body cap via MAX_OTLP_BODY_BYTES; bounded parser (5,000 spans/request); add gateway rate limits before shared deployment |
+| Sensitive span attributes | Credentials or user data enter storage | Strict allowlist; discard headers, query strings, events, exception text and arbitrary attributes |
+| Raw path cardinality | Storage/metrics explosion and possible personal data | Prefer http.route; missing route maps to /__unmatched__; normalized API rejects query strings; add quotas later |
+| Non-server span double counting | Misleading request/error SLIs | Only SERVER spans are mapped; CLIENT spans are ignored |
+| Forged service identity | False attribution and noisy incidents | No authentication in prototype; use private Collector boundary; add ingest credentials before broader exposure |
+| Malformed timestamps | False time-window evaluation | Require timezone-aware times and reject too-future or too-old event times |
+
+Body-size limits do not replace authentication, rate limiting or network isolation. The OTLP endpoint must not be exposed publicly.

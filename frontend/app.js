@@ -1,0 +1,407 @@
+const state = {
+  page: 'overview',
+  windowHours: 24,
+  overview: null,
+  config: null,
+  incidents: [],
+  actions: [],
+  selectedIncident: null,
+  selectedService: null,
+  search: '',
+  healthFilter: 'all',
+  recommendation: null,
+  loading: true,
+  refreshing: false,
+  refreshPromise: null,
+  seeding: false,
+  lastUpdated: null,
+  connectionError: '',
+  notice: '',
+}
+
+const $ = (selector) => document.querySelector(selector)
+const root = $('#page-content')
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character])
+}
+
+function number(value) {
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Number(value || 0))
+}
+
+function percent(value, digits = 2) {
+  return value == null ? '—' : `${(Number(value) * 100).toFixed(digits)}%`
+}
+
+function latency(value) {
+  return value == null ? '—' : `${Math.round(Number(value)).toLocaleString()} ms`
+}
+
+function dateTime(value) {
+  if (!value) return 'No signal yet'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+function relativeTime(value) {
+  if (!value) return 'Never'
+  const age = Math.max(0, Date.now() - new Date(value).getTime())
+  if (age < 60_000) return 'Just now'
+  if (age < 3_600_000) return `${Math.floor(age / 60_000)}m ago`
+  if (age < 86_400_000) return `${Math.floor(age / 3_600_000)}h ago`
+  return `${Math.floor(age / 86_400_000)}d ago`
+}
+
+function healthPill(health) {
+  const labels = { healthy: 'Operational', degraded: 'Degraded', insufficient_data: 'Awaiting data' }
+  return `<span class="health-pill ${escapeHtml(health)}"><i class="health-dot"></i>${labels[health] || 'Unknown'}</span>`
+}
+
+function severityClass(severity) {
+  return severity === 'critical' ? 'critical' : 'warning'
+}
+
+function showNotice(message) {
+  state.notice = message
+  renderNotice()
+}
+
+function renderNotice() {
+  const current = $('#toast')
+  if (!state.notice) {
+    current.hidden = true
+    current.innerHTML = ''
+    return
+  }
+  current.hidden = false
+  current.innerHTML = `<span>${escapeHtml(state.notice)}</span><button aria-label="Dismiss notice" id="dismiss-notice">×</button>`
+  $('#dismiss-notice')?.addEventListener('click', () => { state.notice = ''; renderNotice() })
+}
+
+async function apiRequest(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+  })
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`
+    try { detail = (await response.json()).detail || detail } catch { /* no JSON error body */ }
+    throw new Error(detail)
+  }
+  if (response.status === 204) return null
+  return response.json()
+}
+
+const api = {
+  health: () => apiRequest('/ready'),
+  overview: (hours) => apiRequest(`/v1/overview?window_hours=${hours}`),
+  config: () => apiRequest('/v1/config'),
+  incidents: () => apiRequest('/v1/incidents'),
+  actions: () => apiRequest('/v1/actions'),
+  routes: (service, hours) => apiRequest(`/v1/services/${encodeURIComponent(service)}/routes?window_hours=${hours}`),
+  recommendation: (id) => apiRequest(`/v1/incidents/${id}/recommendation`),
+  dryRun: (id) => apiRequest(`/v1/incidents/${id}/actions/dry-run`, { method: 'POST' }),
+  batch: (events) => apiRequest('/v1/events/batch', { method: 'POST', body: JSON.stringify({ events }) }),
+}
+
+async function refresh({ quiet = false } = {}) {
+  if (state.refreshPromise) return state.refreshPromise
+  if (quiet) state.refreshing = true
+  else state.loading = true
+  state.refreshPromise = (async () => {
+    try {
+    const [overview, incidents, actions, config] = await Promise.all([
+      api.overview(state.windowHours), api.incidents(), api.actions(), api.config(),
+    ])
+    state.overview = overview
+    state.config = config
+    state.incidents = incidents
+    state.actions = actions
+    state.lastUpdated = new Date().toISOString()
+    state.connectionError = ''
+    $('#connection-alert').hidden = true
+    $('#connection-indicator').className = 'connection-indicator online'
+    $('#connection-label').textContent = 'Control plane online'
+    $('#connection-detail').textContent = 'Local instance'
+    } catch (error) {
+      state.connectionError = error instanceof Error ? error.message : 'Could not reach the API control plane.'
+    $('#connection-alert').hidden = false
+    $('#connection-error').textContent = `${state.connectionError}. Start the local server, then retry.`
+    $('#connection-indicator').className = 'connection-indicator offline'
+    $('#connection-label').textContent = 'API disconnected'
+    $('#connection-detail').textContent = 'Check local server'
+    } finally {
+      state.loading = false
+      state.refreshing = false
+      render()
+    }
+  })()
+  try {
+    await state.refreshPromise
+  } finally {
+    state.refreshPromise = null
+  }
+}
+
+function navTo(page) {
+  state.page = page
+  state.selectedService = null
+  document.querySelectorAll('.nav-link').forEach((button) => button.classList.toggle('active', button.dataset.page === page))
+  $('#breadcrumb-page').textContent = ({ overview: 'Overview', services: 'Services', incidents: 'Incidents', actions: 'Action center', settings: 'Configuration' })[page]
+  render()
+}
+
+document.querySelectorAll('.nav-link').forEach((button) => button.addEventListener('click', () => navTo(button.dataset.page)))
+$('#retry-button').addEventListener('click', () => void refresh())
+
+function pageHeading(eyebrow, title, description, actions = '') {
+  return `<div class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${description}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ''}</div>`
+}
+
+function metricCard(label, value, detail, symbol, tone = '') {
+  return `<article class="metric-card ${tone}"><div class="metric-head"><span>${label}</span><span class="metric-icon">${symbol}</span></div><div class="metric-value">${value}</div><div class="metric-detail">${detail}</div></article>`
+}
+
+function chartMarkup(points) {
+  const hasData = points.some((point) => point.requests > 0)
+  if (!hasData) return `<div class="chart-empty"><strong>No telemetry in this window</strong><span>Connect an instrumented API or load the local demo scenario.</span></div>`
+  const width = 760, height = 178, top = 12, bottom = 155
+  const max = Math.max(5, ...points.map((point) => point.requests))
+  const x = (index) => index / Math.max(1, points.length - 1) * width
+  const y = (value) => bottom - (Math.min(value, max) / max) * (bottom - top)
+  const requestPath = points.map((point, index) => `${index ? 'L' : 'M'}${x(index).toFixed(2)},${y(point.requests).toFixed(2)}`).join(' ')
+  const errorPath = points.map((point, index) => `${index ? 'L' : 'M'}${x(index).toFixed(2)},${y(point.errors_5xx).toFixed(2)}`).join(' ')
+  const fillPath = `${requestPath} L${width},${bottom} L0,${bottom} Z`
+  const grid = [0.25, 0.5, 0.75, 1].map((ratio) => `<line class="chart-grid" x1="0" x2="${width}" y1="${bottom - ratio * (bottom - top)}" y2="${bottom - ratio * (bottom - top)}"/>`).join('')
+  const dots = points.map((point, index) => point.errors_5xx ? `<circle cx="${x(index)}" cy="${y(point.errors_5xx)}" r="3.3" fill="#df8180" stroke="#15212a" stroke-width="2"/>` : '').join('')
+  const first = dateTime(points[0]?.timestamp), last = dateTime(points[points.length - 1]?.timestamp)
+  return `<svg class="activity-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Request and server error volume over time"><defs><linearGradient id="requestFade" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#7de3c2" stop-opacity=".17"/><stop offset="100%" stop-color="#7de3c2" stop-opacity="0"/></linearGradient></defs>${grid}<path class="chart-fill" d="${fillPath}"/><path class="chart-line requests" d="${requestPath}"/><path class="chart-line errors" d="${errorPath}"/>${dots}</svg><div class="chart-axis"><span>${escapeHtml(first)}</span><span>Request activity</span><span>${escapeHtml(last)}</span></div>`
+}
+
+function serviceRows(services, limit = 8) {
+  if (!services.length) return `<tr><td colspan="6"><div class="empty-state"><strong>No services discovered</strong><p>Send request telemetry or load the local demo scenario to populate your service inventory.</p></div></td></tr>`
+  return services.slice(0, limit).map((service) => {
+    const budget = service.slo?.error_budget_remaining_percent
+    return `<tr>
+      <td><button class="table-row-button" data-open-service="${escapeHtml(service.service)}"><span class="service-symbol">${escapeHtml(service.service.slice(0, 1).toUpperCase())}</span><span class="service-name-text">${escapeHtml(service.service)}</span></button></td>
+      <td>${healthPill(service.health)}</td>
+      <td class="mono">${percent(service.error_rate_5xx)}</td>
+      <td class="mono">${latency(service.p95_latency_ms)}</td>
+      <td>${budget == null ? '—' : `<span class="slo-track"><i style="width:${Math.max(0, Math.min(100, budget))}%"></i></span><span class="mono">${budget.toFixed(0)}%</span>`}</td>
+      <td class="muted">${relativeTime(service.latest_event_at)}</td>
+    </tr>`
+  }).join('')
+}
+
+function incidentRows(incidents, limit = 5) {
+  if (!incidents.length) return `<div class="empty-state"><span class="empty-icon">✓</span><strong>Nothing needs attention</strong><p>When a reliability signal crosses its configured threshold, the incident and its evidence will appear here.</p></div>`
+  return incidents.slice(0, limit).map((incident) => `<div class="signal-row"><i class="signal-mark ${severityClass(incident.severity)}"></i><div class="signal-copy"><strong>${escapeHtml(incident.title)}</strong><small>${escapeHtml(incident.service)} · ${escapeHtml(incident.kind.replaceAll('_', ' '))}</small></div><span class="signal-time">${relativeTime(incident.last_seen_at)}</span></div>`).join('')
+}
+
+function renderOverview() {
+  const overview = state.overview
+  const summary = overview?.summary
+  const services = overview?.services || []
+  const incidents = overview?.incidents || []
+  const range = state.windowHours === 1 ? 'Last hour' : state.windowHours === 24 ? 'Last 24 hours' : 'Last 7 days'
+  const latestEventAt = summary?.latest_event_at ? new Date(summary.latest_event_at).getTime() : 0
+  const telemetryAge = latestEventAt ? Math.max(0, Date.now() - latestEventAt) : Number.POSITIVE_INFINITY
+  const telemetryState = state.connectionError
+    ? { label: 'Last known data', className: 'stale' }
+    : !latestEventAt
+      ? { label: 'Awaiting first telemetry', className: 'unknown' }
+      : telemetryAge <= 120_000
+        ? { label: 'Receiving telemetry', className: 'fresh' }
+        : { label: `Telemetry last seen ${relativeTime(summary.latest_event_at)}`, className: 'stale' }
+  const actions = `<select id="window-select" class="select-control" aria-label="Time range"><option value="1" ${state.windowHours === 1 ? 'selected' : ''}>Last hour</option><option value="24" ${state.windowHours === 24 ? 'selected' : ''}>Last 24 hours</option><option value="168" ${state.windowHours === 168 ? 'selected' : ''}>Last 7 days</option></select><button class="button button-primary" id="seed-demo" ${state.seeding ? 'disabled' : ''}>${state.seeding ? '◌  Loading scenario' : '＋  Load demo data'}</button>`
+  root.innerHTML = `${pageHeading('SYSTEM OVERVIEW', 'Reliability, without the noise.', 'A live operational picture of the APIs in your workspace.', actions)}
+    <div class="context-line"><span><i class="telemetry-state ${telemetryState.className}"></i>${telemetryState.label}</span><span class="dot-separator">·</span><span>${range}</span><span class="dot-separator">·</span><span>Updated ${state.lastUpdated ? relativeTime(state.lastUpdated) : '—'}</span>${state.refreshing ? '<span>Refreshing…</span>' : ''}</div>
+    <section class="metric-grid">
+      ${metricCard('Requests observed', summary ? number(summary.request_count) : '—', `${summary?.service_count || 0} services reporting`, '↗', 'blue')}
+      ${metricCard('5xx error rate', percent(summary?.error_rate_5xx ?? null), `${number(summary?.errors_5xx)} server errors in window`, '!', summary?.error_rate_5xx > .02 ? 'red' : '')}
+      ${metricCard('Services operational', `${summary?.healthy_services || 0}<small> / ${summary?.service_count || 0}</small>`, `${summary?.degraded_services || 0} degraded · ${summary?.active_incidents || 0} open incidents`, '◈', '')}
+      ${metricCard('Average response', latency(summary?.average_latency_ms), 'Across observed requests', '⌁', 'blue')}
+    </section>
+    <section class="content-grid">
+      <article class="panel chart-panel"><div class="panel-heading"><div><div class="panel-title">Traffic & error signals</div><div class="panel-subtitle">Request volume against server-side failures</div></div><div class="legend"><span><i></i>Requests</span><span><i class="error"></i>5xx errors</span></div></div><div class="chart-area">${chartMarkup(overview?.timeline || [])}</div></article>
+      <article class="panel signal-panel"><div class="panel-heading"><div><div class="panel-title">Needs attention</div><div class="panel-subtitle">Open incidents, newest signals first</div></div><button class="text-action" data-nav="incidents">View all ↗</button></div><div class="signal-list">${incidentRows(incidents, 4)}</div><div class="panel-footer"><span>${incidents.length} active signal${incidents.length === 1 ? '' : 's'}</span><button class="text-action" data-nav="incidents">Open incident desk</button></div></article>
+    </section>
+    <section class="panel service-panel"><div class="panel-heading"><div><div class="panel-title">Service health</div><div class="panel-subtitle">5-minute detector signals · SLO budget uses its own rolling window</div></div><button class="text-action" data-nav="services">Service inventory ↗</button></div><div class="table-wrap"><table class="service-table"><thead><tr><th>SERVICE</th><th>HEALTH</th><th>5XX (5M)</th><th>P95 (5M)</th><th>ERROR BUDGET*</th><th>LAST SIGNAL</th></tr></thead><tbody>${serviceRows(services)}</tbody></table></div><div class="panel-footer"><span>*Budget is calculated over the configured SLO window, not the selected chart range.</span><button class="text-action" data-nav="services">All services ↗</button></div></section>
+    <div class="footer-note">Signals are based on received telemetry. “Healthy” means no configured detector is currently firing; it is not a guarantee of end-user availability.</div>`
+  bindShared()
+  $('#window-select').addEventListener('change', (event) => { state.windowHours = Number(event.target.value); void refresh() })
+  $('#seed-demo').addEventListener('click', () => void seedDemo())
+}
+
+function renderServices() {
+  const services = (state.overview?.services || []).filter((service) => {
+    const matchesSearch = service.service.toLowerCase().includes(state.search.toLowerCase())
+    const matchesHealth = state.healthFilter === 'all' || service.health === state.healthFilter
+    return matchesSearch && matchesHealth
+  })
+  const filters = `<input class="search-control" id="service-search" placeholder="Search services…" value="${escapeHtml(state.search)}" aria-label="Search services"><select class="select-control" id="health-filter" aria-label="Filter by health"><option value="all">All health states</option><option value="healthy">Operational</option><option value="degraded">Degraded</option><option value="insufficient_data">Awaiting data</option></select>`
+  root.innerHTML = `${pageHeading('SERVICE INVENTORY', 'Every service, one view.', 'Health signals, latency and error-budget context for each instrumented API.', '<button class="button button-secondary" data-refresh>↻ Refresh inventory</button>')}
+    <div class="page-toolbar">${filters}<span class="muted">${services.length} of ${(state.overview?.services || []).length} services</span></div>
+    <section class="panel"><div class="table-wrap"><table class="service-table"><thead><tr><th>SERVICE</th><th>HEALTH</th><th>REQUESTS</th><th>5XX (5M)</th><th>P95 (5M)</th><th>OPEN INCIDENTS</th><th>LAST SIGNAL</th></tr></thead><tbody>${services.length ? services.map((service) => `<tr><td><button class="table-row-button" data-open-service="${escapeHtml(service.service)}"><span class="service-symbol">${escapeHtml(service.service[0].toUpperCase())}</span><span class="service-name-text">${escapeHtml(service.service)}</span></button></td><td>${healthPill(service.health)}</td><td class="mono">${number(service.request_count)}</td><td class="mono">${percent(service.error_rate_5xx)}</td><td class="mono">${latency(service.p95_latency_ms)}</td><td class="mono">${service.active_incidents}</td><td class="muted">${relativeTime(service.latest_event_at)}</td></tr>`).join('') : '<tr><td colspan="7"><div class="empty-state"><strong>No matching services</strong><p>Try a different filter, or load demo telemetry to populate the inventory.</p></div></td></tr>'}</tbody></table></div></section>
+    <div class="footer-note">Route names come from normalized OpenTelemetry <code>http.route</code> attributes. Use route templates such as <code>/users/{user_id}</code>, never raw URLs or request identifiers.</div>`
+  bindShared()
+  $('#service-search').addEventListener('input', (event) => { state.search = event.target.value; const start = event.target.selectionStart; renderServices(); const field = $('#service-search'); field.focus(); field.setSelectionRange(start, start) })
+  $('#health-filter').value = state.healthFilter
+  $('#health-filter').addEventListener('change', (event) => { state.healthFilter = event.target.value; renderServices() })
+}
+
+async function openService(serviceName) {
+  state.selectedService = serviceName
+  renderServiceDetail(serviceName, null)
+  try {
+    const routes = await api.routes(serviceName, state.windowHours)
+    if (state.selectedService === serviceName) renderServiceDetail(serviceName, routes)
+  } catch (error) {
+    showNotice(error.message)
+  }
+}
+
+function renderServiceDetail(serviceName, routes) {
+  const service = (state.overview?.services || []).find((item) => item.service === serviceName)
+  const slo = service?.slo
+  root.innerHTML = `<div class="service-detail-header"><button class="back-button" id="back-services">← Service inventory</button><span class="muted">/</span><span class="mono">${escapeHtml(serviceName)}</span></div>
+    ${pageHeading('SERVICE PROFILE', escapeHtml(serviceName), 'Request activity, normalized route inventory and observed SLO status.', `<button class="button button-secondary" data-nav="incidents">View incidents</button>`)}
+    <div class="slo-summary"><div><small>AVAILABILITY TARGET</small><strong>${percent(slo?.availability_target)}</strong></div><div><small>OBSERVED AVAILABILITY</small><strong>${percent(slo?.observed_availability)}</strong></div><div><small>ERROR BUDGET LEFT</small><strong>${slo?.error_budget_remaining_percent == null ? '—' : `${slo.error_budget_remaining_percent.toFixed(1)}%`}</strong></div><div><small>BURN RATE</small><strong>${slo?.burn_rate == null ? '—' : `${slo.burn_rate.toFixed(2)}×`}</strong></div></div>
+    <section class="panel"><div class="panel-heading"><div><div class="panel-title">Observed routes</div><div class="panel-subtitle">Top 100 route/method pairs over ${state.windowHours}h · p95 is evaluated at service level</div></div><span class="planned-tag">${routes ? routes.length : '…'} routes</span></div><div class="table-wrap"><table class="route-table"><thead><tr><th>METHOD</th><th>ROUTE TEMPLATE</th><th>REQUESTS</th><th>5XX RATE</th><th>AVG LATENCY</th><th>LAST SEEN</th></tr></thead><tbody>${routes === null ? '<tr><td colspan="6">Loading route evidence…</td></tr>' : routes.length ? routes.map((route) => `<tr><td><span class="route-method">${escapeHtml(route.method)}</span></td><td><code>${escapeHtml(route.route)}</code></td><td class="mono">${number(route.request_count)}</td><td class="mono">${percent(route.error_rate_5xx)}</td><td class="mono">${latency(route.average_latency_ms)}</td><td class="muted">${relativeTime(route.latest_event_at)}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">No route samples in this time range.</td></tr>'}</tbody></table></div></section>
+    <div class="footer-note">SLO figures use the configured ${slo?.window_days ?? 30}-day rolling window and observed 5xx ratio. They are only meaningful when the service sends representative telemetry.</div>`
+  $('#back-services').addEventListener('click', () => { state.selectedService = null; renderServices() })
+  bindShared()
+}
+
+function renderIncidents() {
+  const incidents = [...state.incidents].sort((a, b) => new Date(b.last_seen_at) - new Date(a.last_seen_at))
+  if (state.selectedIncident === null && incidents.length) state.selectedIncident = incidents[0].id
+  const selected = incidents.find((incident) => incident.id === state.selectedIncident) || null
+  const detail = selected ? `<div class="incident-detail"><div class="detail-top">${healthPill(selected.status === 'open' ? 'degraded' : 'healthy')} <span class="signal-time">#${selected.id}</span></div><h2>${escapeHtml(selected.title)}</h2><div class="detail-meta">${escapeHtml(selected.service)} · Opened ${dateTime(selected.opened_at)}</div>
+    <div class="detail-stats"><div class="detail-stat"><small>SEVERITY</small><strong>${escapeHtml(selected.severity.toUpperCase())}</strong></div><div class="detail-stat"><small>LAST SIGNAL</small><strong>${relativeTime(selected.last_seen_at)}</strong></div></div>
+    <div class="detail-section"><div class="panel-kicker">DETECTION EVIDENCE</div><pre class="evidence">${escapeHtml(JSON.stringify(selected.details, null, 2))}</pre></div>
+    <div class="detail-section"><div class="panel-kicker">INVESTIGATION GUIDANCE</div><p id="recommendation-copy">${state.recommendation?.incident_id === selected.id ? escapeHtml(state.recommendation.recommendation) : 'Loading evidence-based investigation guidance…'}</p></div>
+    <div class="safety-note"><span>⌑</span><span>Recommendations are advisory. The action center does not execute changes to services or production infrastructure.</span></div>
+    ${selected.status === 'open' ? '<button class="button button-primary" id="dry-run-action">Simulate owner notification</button>' : ''}</div>` : `<div class="empty-state"><span class="empty-icon">✓</span><strong>No incidents recorded</strong><p>Incidents will appear when enough telemetry is received to evaluate a signal.</p></div>`
+  root.innerHTML = `${pageHeading('INCIDENT MANAGEMENT', 'Signal, evidence, next step.', 'A deterministic incident timeline. Every signal links back to measured telemetry.', `<span class="planned-tag">${incidents.filter((incident) => incident.status === 'open').length} open</span>`)}
+    <div class="detail-layout"><section class="panel incident-list-panel"><div class="panel-heading"><div><div class="panel-title">Incident timeline</div><div class="panel-subtitle">Most recently observed first</div></div></div>${incidents.length ? incidents.map((incident) => `<button class="incident-select ${selected?.id === incident.id ? 'selected' : ''}" data-select-incident="${incident.id}"><i class="incident-severity ${severityClass(incident.severity)}"></i><span class="incident-main"><strong>${escapeHtml(incident.title)}</strong><small>${escapeHtml(incident.service)} · ${relativeTime(incident.opened_at)}</small></span><span class="incident-status ${incident.status}">${escapeHtml(incident.status)}</span><span class="chevron">›</span></button>`).join('') : `<div class="empty-state"><span class="empty-icon">✓</span><strong>All clear</strong><p>There are no incident records yet.</p></div>`}</section><aside class="panel">${detail}</aside></div>`
+  root.querySelectorAll('[data-select-incident]').forEach((button) => button.addEventListener('click', () => {
+    state.selectedIncident = Number(button.dataset.selectIncident)
+    state.recommendation = null
+    renderIncidents()
+  }))
+  if (selected && state.recommendation?.incident_id !== selected.id) void loadRecommendation(selected.id)
+  $('#dry-run-action')?.addEventListener('click', () => void runDryRun(selected.id))
+  bindShared()
+}
+
+async function loadRecommendation(id) {
+  try {
+    state.recommendation = await api.recommendation(id)
+    if (state.page === 'incidents' && state.selectedIncident === id) renderIncidents()
+  } catch (error) {
+    state.recommendation = null
+    showNotice(`Could not load recommendation: ${error.message}`)
+  }
+}
+
+async function runDryRun(id) {
+  const button = $('#dry-run-action')
+  if (button) { button.disabled = true; button.textContent = 'Recording simulation…' }
+  try {
+    const result = await api.dryRun(id)
+    state.actions = await api.actions()
+    showNotice(result.message)
+    navTo('actions')
+  } catch (error) {
+    showNotice(error.message)
+    renderIncidents()
+  }
+}
+
+function renderActions() {
+  const incidentMap = new Map(state.incidents.map((incident) => [incident.id, incident]))
+  const rows = state.actions.length ? state.actions.map((action) => `<tr><td><strong>${escapeHtml(action.action_name.replaceAll('_', ' '))}</strong></td><td>${escapeHtml(incidentMap.get(action.incident_id)?.title || `Incident #${action.incident_id}`)}</td><td><span class="action-pill">Simulated · not executed</span></td><td class="muted">${dateTime(action.created_at)}</td></tr>`).join('') : '<tr><td colspan="4"><div class="empty-state"><strong>No action records yet</strong><p>Select an incident and record a dry-run to create an auditable simulation.</p></div></td></tr>'
+  root.innerHTML = `${pageHeading('GOVERNED AUTOMATION', 'Action center', 'Proposed operations and audit history. Execution stays disabled until the policy engine is complete.')}
+    <div class="action-banner"><div class="action-banner-icon">⌑</div><div><strong>Production execution is disabled by design.</strong><p>The current build can record a simulated owner notification only. No infrastructure credentials or live action adapters are configured. Human approval, scoped permissions, expiry, idempotency, concurrency limits and post-action verification are prerequisites for any real action.</p></div></div>
+    <section class="panel"><div class="panel-heading"><div><div class="panel-title">Action audit history</div><div class="panel-subtitle">Persistent records from the local control plane</div></div><span class="planned-tag">${state.actions.length} records</span></div><div class="table-wrap"><table class="action-table"><thead><tr><th>ACTION</th><th>RELATED INCIDENT</th><th>RESULT</th><th>CREATED</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+    <section class="panel" style="margin-top:14px"><div class="panel-heading"><div><div class="panel-title">Execution policy boundaries</div><div class="panel-subtitle">Current capabilities and blocked operations</div></div></div><div class="policy-grid"><div class="policy-item"><span style="color:var(--mint)">✓</span><strong>Allowed now</strong><p>Read service health, inspect evidence and record a dry-run notification.</p></div><div class="policy-item"><span style="color:var(--red)">⊘</span><strong>Blocked by design</strong><p>Restart workloads, scale services, deploy code, alter traffic or mutate customer data.</p></div><div class="policy-item"><span style="color:var(--blue)">↗</span><strong>Before real actions</strong><p>Allowlist, least-privilege credentials, approval expiry, audit, rollback and verification.</p></div></div></section>`
+}
+
+function renderSettings() {
+  root.innerHTML = `${pageHeading('CONFIGURATION', 'A small control plane, intentionally.', 'Local development configuration and the integrations that shape the next milestones.')}
+    <div class="settings-grid">
+      <section class="panel settings-panel"><div class="panel-kicker">CONTROL PLANE</div><h2>Connection</h2><div class="setting-row"><div><strong>API endpoint</strong><small>Same-origin local FastAPI server</small></div><code>127.0.0.1:8000</code></div><div class="setting-row"><div><strong>Dashboard refresh</strong><small>Periodic read-only refresh</small></div><code>30 seconds</code></div><div class="setting-row"><div><strong>Last successful sync</strong><small>Dashboard response</small></div><code>${state.lastUpdated ? dateTime(state.lastUpdated) : 'Not connected'}</code></div><div class="setting-row"><div><strong>Persistence</strong><small>Single-node development store</small></div><code>SQLite · WAL</code></div><div class="setting-row"><div><strong>Readiness endpoint</strong><small>Database connection check</small></div><code>/ready</code></div></section>
+      <section class="panel settings-panel"><div class="panel-kicker">DETECTION POLICY</div><h2>Current signal thresholds</h2><div class="setting-row"><div><strong>Detection window</strong><small>Rolling event window</small></div><code>${state.config?.detection_window_seconds ?? '—'} seconds</code></div><div class="setting-row"><div><strong>Minimum samples</strong><small>Before detector evaluates</small></div><code>${state.config?.minimum_samples ?? '—'} requests</code></div><div class="setting-row"><div><strong>5xx error-rate threshold</strong><small>Warning threshold</small></div><code>${state.config ? percent(state.config.error_rate_threshold) : '—'}</code></div><div class="setting-row"><div><strong>p95 latency threshold</strong><small>Warning threshold</small></div><code>${state.config ? latency(state.config.p95_latency_threshold_ms) : '—'}</code></div><div class="setting-row"><div><strong>Availability SLO</strong><small>Rolling service budget window</small></div><code>${state.config ? percent(state.config.availability_slo, 1) : '—'} · ${state.config?.slo_window_days ?? '—'} days</code></div></section>
+      <section class="panel settings-panel"><div class="panel-kicker">TELEMETRY</div><h2>Open standards</h2><div class="integration-row"><span class="integration-mark">OT</span><div><strong>OpenTelemetry traces</strong><small>OTLP/HTTP JSON server-span ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">API</span><div><strong>Normalized event API</strong><small>Single and batched event ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">P</span><div><strong>Prometheus scrape endpoint</strong><small>Windowed service gauges at /metrics</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">OAS</span><div><strong>OpenAPI contract inventory</strong><small>Spec import and schema drift checks</small></div><span class="planned-tag">Planned</span></div></section>
+      <section class="panel settings-panel"><div class="panel-kicker">LOCAL DEMO</div><h2>Controlled traffic generator</h2><p class="note-copy">Generate sample request events for four local services: a payment API with elevated 5xx responses, a catalog API with high latency, and two healthy APIs. The generator writes only to this development database.</p><button class="button button-primary" id="seed-settings" ${state.seeding ? 'disabled' : ''}>＋  ${state.seeding ? 'Generating…' : 'Generate demo telemetry'}</button><div class="setting-row" style="margin-top:14px"><div><strong>External notifications</strong><small>Not configured</small></div><span class="setting-badge disabled">Disabled</span></div><div class="setting-row"><div><strong>Live remediation</strong><small>No execution adapter available</small></div><span class="setting-badge disabled">Disabled</span></div></section>
+    </div><div class="footer-note">This prototype is intended for local development or a trusted, isolated environment. It does not yet include user authentication or tenant isolation; do not expose it to the public internet.</div>`
+  $('#seed-settings').addEventListener('click', () => void seedDemo())
+}
+
+async function seedDemo() {
+  if (state.seeding) return
+  state.seeding = true
+  render()
+  const now = Date.now()
+  const specs = [
+    { service: 'payments-api', route: '/v1/payments', method: 'POST', failed: 5, slow: 0, base: 260 },
+    { service: 'catalog-api', route: '/v1/catalog/items', method: 'GET', failed: 1, slow: 5, base: 240 },
+    { service: 'identity-api', route: '/v1/sessions', method: 'POST', failed: 0, slow: 0, base: 115 },
+    { service: 'webhook-api', route: '/v1/webhooks/deliver', method: 'POST', failed: 0, slow: 0, base: 185 },
+  ]
+  const events = []
+  for (const spec of specs) {
+    for (let index = 0; index < 15; index += 1) {
+      const failed = index < spec.failed
+      const slow = index >= 8 && index < 8 + spec.slow
+      events.push({
+        event_id: `demo-${now}-${spec.service}-${index}`,
+        service: spec.service,
+        route: spec.route,
+        method: spec.method,
+        status_code: failed ? 503 : 200,
+        latency_ms: slow ? 1450 + index * 19 : spec.base + ((index * 23) % 150),
+        observed_at: new Date(now - (14 - index) * 1000).toISOString(),
+      })
+    }
+  }
+  try {
+    const result = await api.batch(events)
+    showNotice(`${result.accepted} sample events accepted; ${result.duplicates} duplicates ignored. Health signals updated.`)
+    await refresh({ quiet: true })
+    state.page = 'overview'
+  } catch (error) {
+    showNotice(`Demo ingestion failed: ${error.message}`)
+  } finally {
+    state.seeding = false
+    render()
+  }
+}
+
+function bindShared() {
+  root.querySelectorAll('[data-nav]').forEach((button) => button.addEventListener('click', () => navTo(button.dataset.nav)))
+  root.querySelectorAll('[data-refresh]').forEach((button) => button.addEventListener('click', () => void refresh({ quiet: true })))
+  root.querySelectorAll('[data-open-service]').forEach((button) => button.addEventListener('click', () => void openService(button.dataset.openService)))
+}
+
+function render() {
+  $('#service-count').textContent = state.overview?.summary?.service_count ?? 0
+  $('#incident-count').textContent = state.overview?.summary?.active_incidents ?? 0
+  renderNotice()
+  if (state.loading && !state.overview) {
+    root.innerHTML = '<div class="loading-state"><span class="loader"></span><strong>Connecting to your services</strong><small>Loading reliability signals…</small></div>'
+    return
+  }
+  if (state.page === 'overview') renderOverview()
+  else if (state.page === 'services') state.selectedService ? void openService(state.selectedService) : renderServices()
+  else if (state.page === 'incidents') renderIncidents()
+  else if (state.page === 'actions') renderActions()
+  else renderSettings()
+}
+
+void refresh()
+window.setInterval(() => { if (!document.hidden) void refresh({ quiet: true }) }, 30_000)

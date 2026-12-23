@@ -1,0 +1,66 @@
+services:
+  api-steward:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      API_STEWARD_DB: /data/api-steward.sqlite3
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - api-steward-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./examples/otel-collector.compose.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:13133:13133"
+    healthcheck:
+      test:
+        - CMD
+        - /otelcol-contrib
+        - validate
+        - --config=/etc/otelcol-contrib/config.yaml
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      api-steward:
+        condition: service_healthy
+    restart: unless-stopped
+
+  demo-api:
+    build:
+      context: .
+      dockerfile: examples/Dockerfile.demo
+    environment:
+      OTEL_SERVICE_NAME: payments-api
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_BSP_SCHEDULE_DELAY: 1000
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  api-steward-data:

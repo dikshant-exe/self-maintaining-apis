@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from api_steward.models import RequestEvent
+
+
+class Store:
+    """Small SQLite store for the single-node development and self-hosted prototype."""
+
+    def __init__(self, database_path: str) -> None:
+        self.database_path = database_path
+        Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.initialize()
+
+    def connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA synchronous = NORMAL")
+        return connection
+
+    def initialize(self) -> None:
+        with self.connect() as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS events (
+                    event_id TEXT PRIMARY KEY,
+                    service TEXT NOT NULL,
+                    route TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    status_code INTEGER NOT NULL,
+                    latency_ms REAL NOT NULL,
+                    observed_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_events_service_time
+                    ON events(service, observed_at);
+                CREATE INDEX IF NOT EXISTS idx_events_service_route_time
+                    ON events(service, route, observed_at);
+
+                CREATE TABLE IF NOT EXISTS incidents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    service TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    opened_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    resolved_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_incidents_service_status
+                    ON incidents(service, status);
+                CREATE INDEX IF NOT EXISTS idx_incidents_kind_status
+                    ON incidents(service, kind, status);
+
+                CREATE TABLE IF NOT EXISTS action_dry_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    incident_id INTEGER NOT NULL,
+                    action_name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(incident_id) REFERENCES incidents(id)
+                );
+                """
+            )
+
+    @staticmethod
+    def _event_values(event: RequestEvent) -> tuple[Any, ...]:
+        return (
+            event.event_id,
+            event.service,
+            event.route,
+            event.method,
+            event.status_code,
+            event.latency_ms,
+            event.observed_at.astimezone(timezone.utc).isoformat(),
+        )
+
+    def insert_event(self, event: RequestEvent) -> bool:
+        return self.insert_events([event]) == 1
+
+    def insert_events(self, events: Iterable[RequestEvent]) -> int:
+        values = [self._event_values(event) for event in events]
+        if not values:
+            return 0
+        with self.connect() as db:
+            before = db.total_changes
+            db.executemany(
+                """INSERT OR IGNORE INTO events
+                   (event_id, service, route, method, status_code, latency_ms, observed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                values,
+            )
+            return db.total_changes - before
+
+    def recent_events(
+        self, service: str, since: datetime, until: datetime | None = None
+    ) -> list[sqlite3.Row]:
+        upper_bound = until.astimezone(timezone.utc).isoformat() if until else None
+        with self.connect() as db:
+            if upper_bound:
+                query = """SELECT * FROM events
+                           WHERE service = ? AND observed_at >= ? AND observed_at <= ?
+                           ORDER BY observed_at"""
+                params = (service, since.astimezone(timezone.utc).isoformat(), upper_bound)
+            else:
+                query = "SELECT * FROM events WHERE service = ? AND observed_at >= ? ORDER BY observed_at"
+                params = (service, since.astimezone(timezone.utc).isoformat())
+            return list(db.execute(query, params).fetchall())
+
+    def get_incident(self, incident_id: int) -> sqlite3.Row | None:
+        with self.connect() as db:
+            return db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+
+    def list_incidents(self, service: str | None = None, limit: int = 200) -> list[sqlite3.Row]:
+        query = "SELECT * FROM incidents"
+        params: tuple[Any, ...] = ()
+        if service:
+            query += " WHERE service = ?"
+            params = (service,)
+        query += " ORDER BY last_seen_at DESC, id DESC LIMIT ?"
+        params = (*params, limit)
+        with self.connect() as db:
+            return list(db.execute(query, params).fetchall())
+
+    def find_open_incident(self, service: str, kind: str) -> sqlite3.Row | None:
+        with self.connect() as db:
+            return db.execute(
+                """SELECT * FROM incidents
+                   WHERE service = ? AND kind = ? AND status = 'open'
+                   ORDER BY id DESC LIMIT 1""",
+                (service, kind),
+            ).fetchone()
+
+    def open_or_update_incident(
+        self,
+        service: str,
+        kind: str,
+        severity: str,
+        title: str,
+        details: dict[str, Any],
+        now: datetime,
+        last_seen_at: datetime | None = None,
+    ) -> int:
+        """Serialize the upsert and preserve separate detection/evidence timestamps."""
+        detected_at = now.astimezone(timezone.utc).isoformat()
+        observed_at = (last_seen_at or now).astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT id FROM incidents
+                   WHERE service = ? AND kind = ? AND status = 'open'
+                   ORDER BY id DESC LIMIT 1""",
+                (service, kind),
+            ).fetchone()
+            if existing:
+                incident_id = int(existing["id"])
+                db.execute(
+                    """UPDATE incidents SET severity=?, title=?, details=?,
+                       last_seen_at=CASE WHEN last_seen_at < ? THEN ? ELSE last_seen_at END
+                       WHERE id=?""",
+                    (severity, title, json.dumps(details, sort_keys=True), observed_at, observed_at, incident_id),
+                )
+                return incident_id
+            cursor = db.execute(
+                """INSERT INTO incidents
+                   (service, kind, severity, status, title, details, opened_at, last_seen_at)
+                   VALUES (?, ?, ?, 'open', ?, ?, ?, ?)""",
+                (service, kind, severity, title, json.dumps(details, sort_keys=True), detected_at, observed_at),
+            )
+            return int(cursor.lastrowid)
+
+    def resolve_incident(self, incident_id: int, now: datetime) -> None:
+        with self.connect() as db:
+            db.execute(
+                "UPDATE incidents SET status='resolved', resolved_at=? WHERE id=? AND status='open'",
+                (now.astimezone(timezone.utc).isoformat(), incident_id),
+            )
+
+    def active_incident_count(self, service: str) -> int:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT COUNT(*) AS total FROM incidents WHERE service = ? AND status='open'",
+                (service,),
+            ).fetchone()
+            return int(row["total"])
+
+    def create_dry_run(self, incident_id: int, action_name: str) -> int:
+        with self.connect() as db:
+            cursor = db.execute(
+                """INSERT INTO action_dry_runs
+                   (incident_id, action_name, status, created_at)
+                   VALUES (?, ?, 'simulated', ?)""",
+                (incident_id, action_name, datetime.now(timezone.utc).isoformat()),
+            )
+            return int(cursor.lastrowid)
+
+    def list_dry_runs(self) -> list[sqlite3.Row]:
+        with self.connect() as db:
+            return list(db.execute("SELECT * FROM action_dry_runs ORDER BY id DESC LIMIT 100").fetchall())
+
+    def summary_since(
+        self, since: datetime, service: str | None = None, until: datetime | None = None
+    ) -> dict[str, Any]:
+        upper = (until or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        where = "observed_at >= ? AND observed_at <= ?"
+        params: tuple[Any, ...] = (since.astimezone(timezone.utc).isoformat(), upper)
+        if service:
+            where += " AND service = ?"
+            params = (*params, service)
+        with self.connect() as db:
+            row = db.execute(
+                f"""SELECT COUNT(*) AS request_count,
+                           SUM(CASE WHEN status_code BETWEEN 500 AND 599 THEN 1 ELSE 0 END) AS errors_5xx,
+                           AVG(latency_ms) AS average_latency_ms,
+                           MAX(observed_at) AS latest_event_at
+                    FROM events WHERE {where}""",
+                params,
+            ).fetchone()
+        return {
+            "request_count": int(row["request_count"] or 0),
+            "errors_5xx": int(row["errors_5xx"] or 0),
+            "average_latency_ms": float(row["average_latency_ms"] or 0),
+            "latest_event_at": row["latest_event_at"],
+        }
+
+    def service_summaries_since(
+        self, since: datetime, until: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        upper = (until or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT service, COUNT(*) AS request_count,
+                          SUM(CASE WHEN status_code BETWEEN 500 AND 599 THEN 1 ELSE 0 END) AS errors_5xx,
+                          AVG(latency_ms) AS average_latency_ms,
+                          MAX(observed_at) AS latest_event_at,
+                          COUNT(DISTINCT route) AS route_count
+                   FROM events WHERE observed_at >= ? AND observed_at <= ?
+                   GROUP BY service ORDER BY request_count DESC, service ASC""",
+                (since.astimezone(timezone.utc).isoformat(), upper),
+            ).fetchall()
+        return [
+            {
+                "service": row["service"],
+                "request_count": int(row["request_count"]),
+                "errors_5xx": int(row["errors_5xx"] or 0),
+                "average_latency_ms": float(row["average_latency_ms"] or 0),
+                "latest_event_at": row["latest_event_at"],
+                "route_count": int(row["route_count"] or 0),
+            }
+            for row in rows
+        ]
+
+    def route_summaries_since(
+        self, service: str, since: datetime, until: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        upper = (until or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT route, method, COUNT(*) AS request_count,
+                          SUM(CASE WHEN status_code BETWEEN 500 AND 599 THEN 1 ELSE 0 END) AS errors_5xx,
+                          AVG(latency_ms) AS average_latency_ms,
+                          MAX(observed_at) AS latest_event_at
+                   FROM events WHERE service = ? AND observed_at >= ? AND observed_at <= ?
+                   GROUP BY route, method ORDER BY request_count DESC, route ASC LIMIT 100""",
+                (service, since.astimezone(timezone.utc).isoformat(), upper),
+            ).fetchall()
+        return [
+            {
+                "route": row["route"],
+                "method": row["method"],
+                "request_count": int(row["request_count"]),
+                "errors_5xx": int(row["errors_5xx"] or 0),
+                "error_rate_5xx": round(int(row["errors_5xx"] or 0) / int(row["request_count"]), 4),
+                "average_latency_ms": round(float(row["average_latency_ms"] or 0), 2),
+                "latest_event_at": row["latest_event_at"],
+            }
+            for row in rows
+        ]
+
+    def list_recent_events(
+        self, limit: int = 100, service: str | None = None, until: datetime | None = None
+    ) -> list[sqlite3.Row]:
+        upper = (until or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        query = "SELECT * FROM events WHERE observed_at <= ?"
+        params: tuple[Any, ...] = (upper,)
+        if service:
+            query += " AND service = ?"
+            params = (*params, service)
+        query += " ORDER BY observed_at DESC LIMIT ?"
+        params = (*params, limit)
+        with self.connect() as db:
+            return list(db.execute(query, params).fetchall())
+
+    def timeline_since(self, since: datetime, bucket_count: int = 24) -> list[dict[str, Any]]:
+        """Return bounded time buckets without selecting request payloads or raw attributes."""
+        from api_steward.detector import percentile
+
+        now = datetime.now(timezone.utc)
+        start = since.astimezone(timezone.utc)
+        span_seconds = max(1, int((now - start).total_seconds()))
+        bucket_seconds = max(1, int(span_seconds / max(1, bucket_count)))
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT status_code, latency_ms, observed_at FROM events
+                   WHERE observed_at >= ? AND observed_at <= ? ORDER BY observed_at""",
+                (start.isoformat(), now.isoformat()),
+            ).fetchall()
+        buckets: list[dict[str, Any]] = []
+        for index in range(bucket_count):
+            bucket_start = start.timestamp() + index * bucket_seconds
+            buckets.append({
+                "timestamp": datetime.fromtimestamp(bucket_start, timezone.utc).isoformat(),
+                "requests": 0,
+                "errors_5xx": 0,
+                "latencies": [],
+            })
+        for row in rows:
+            event_time = datetime.fromisoformat(row["observed_at"]).astimezone(timezone.utc).timestamp()
+            index = min(bucket_count - 1, max(0, int((event_time - start.timestamp()) // bucket_seconds)))
+            bucket = buckets[index]
+            bucket["requests"] += 1
+            if 500 <= int(row["status_code"]) <= 599:
+                bucket["errors_5xx"] += 1
+            bucket["latencies"].append(float(row["latency_ms"]))
+        return [
+            {
+                "timestamp": bucket["timestamp"],
+                "requests": bucket["requests"],
+                "errors_5xx": bucket["errors_5xx"],
+                "p95_latency_ms": round(percentile(bucket["latencies"], 0.95) or 0, 2),
+            }
+            for bucket in buckets
+        ]

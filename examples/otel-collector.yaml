@@ -1,0 +1,31 @@
+# OpenTelemetry Collector configuration for local development.
+# This exports trace payloads as OTLP/HTTP JSON to API Steward.
+# Do not expose the Collector receiver publicly without authentication and TLS.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch:
+    timeout: 2s
+    send_batch_size: 256
+
+exporters:
+  otlp_http/api_steward:
+    endpoint: http://host.docker.internal:8000/v1/otlp
+    encoding: json
+    compression: none
+    timeout: 10s
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/api_steward]
