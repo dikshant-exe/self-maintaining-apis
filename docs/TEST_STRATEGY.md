@@ -40,10 +40,10 @@
 - Installation and rollback are reproducible.
 - README accurately describes implemented vs planned features.
 
-## Implemented v0.2.0 regression coverage
+## Core reliability and API regression coverage
 - Batch ingestion counts accepted and duplicate event IDs correctly.
 - Raw query strings and far-future timestamps are rejected.
-- OTLP/HTTP JSON maps HTTP server spans, ignores client spans and does not persist arbitrary headers.
+- OTLP/HTTP JSON maps HTTP SERVER spans to request events and CLIENT spans to redacted dependency edges; arbitrary headers are not persisted.
 - Invalid JSON and non-array resourceSpans are rejected.
 - SLO endpoint calculates observed 5xx-based availability, remaining budget and burn rate.
 - Prometheus scrape endpoint exposes windowed per-service gauges.
@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: user authentication and read-side authorization, token rotation tooling, route-cardinality caps, a full versioned migration runner, large-volume/soak tests, Collector retry/backpressure validation, trace dependency correlation and any live action adapter. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.
+Still missing: user authentication and read-side authorization, token rotation tooling, large-volume/soak tests, Collector retry/backpressure validation, parent-span-to-server-request correlation, a full migration framework beyond the v1-to-v2 migration, and any live action adapter. Route-cardinality caps, event/dependency retention and v1-to-v2 dependency storage are implemented. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.
 
 
 ## v0.3 ingestion security regressions
@@ -76,5 +76,16 @@ Still missing: user authentication and read-side authorization, token rotation t
 - HTTP method variants share a route slot; duplicate event IDs with a different route do not consume a slot.
 - Routes outside the event-retention window do not count against the active route cap.
 
-- SQLite initialization records schema version 1 and refuses a database with an unknown future version.
+- SQLite upgrades schema v1 to v2 with dependency storage, preserves existing rows and refuses a database with an unknown future version.
 - Retention settings cannot be shorter than the configured SLO evidence window.
+
+
+## v0.4 dependency evidence regressions
+- A CLIENT span with a logical service target becomes one aggregated dependency edge and does not inflate SERVER request counts.
+- Database CLIENT spans group by database system and use a bounded operation label.
+- Raw hostnames, URLs, query strings, SQL text, authorization headers and span status messages do not appear in stored dependency output.
+- Duplicate trace/span IDs are idempotent.
+- A route-cap failure rolls back server request rows and dependency rows in the same telemetry transaction.
+- The overview API returns the same safe dependency aggregates exposed by the dedicated endpoints.
+- Expired dependency spans are pruned by the event-retention job.
+- A schema-v1 database upgrades to schema v2 without deleting existing event, incident or action tables.

@@ -201,6 +201,20 @@ function incidentRows(incidents, limit = 5) {
   return incidents.slice(0, limit).map((incident) => `<div class="signal-row"><i class="signal-mark ${severityClass(incident.severity)}"></i><div class="signal-copy"><strong>${escapeHtml(incident.title)}</strong><small>${escapeHtml(incident.service)} · ${escapeHtml(incident.kind.replaceAll('_', ' '))}</small></div><span class="signal-time">${relativeTime(incident.last_seen_at)}</span></div>`).join('')
 }
 
+function dependencyRows(dependencies, limit = 8) {
+  if (!dependencies.length) {
+    return '<tr><td colspan="6"><div class="empty-state"><strong>No dependency spans yet</strong><p>Instrument outbound HTTP, database, RPC or messaging calls and export OTLP traces through the Collector.</p></div></td></tr>'
+  }
+  return dependencies.slice(0, limit).map((edge) => `<tr>
+    <td><span class="service-name-text">${escapeHtml(edge.source_service)}</span></td>
+    <td><strong>${escapeHtml(edge.dependency)}</strong><div class="muted">${escapeHtml(edge.dependency_type)} · ${escapeHtml(edge.operation)}</div></td>
+    <td class="mono">${number(edge.call_count)}</td>
+    <td class="mono">${percent(edge.error_rate)}</td>
+    <td class="mono">${latency(edge.average_latency_ms)}</td>
+    <td class="muted">${relativeTime(edge.latest_call_at)}</td>
+  </tr>`).join('')
+}
+
 function renderOverview() {
   const overview = state.overview
   const summary = overview?.summary
@@ -230,7 +244,8 @@ function renderOverview() {
       <article class="panel signal-panel"><div class="panel-heading"><div><div class="panel-title">Needs attention</div><div class="panel-subtitle">Open incidents, newest signals first</div></div><button class="text-action" data-nav="incidents">View all ↗</button></div><div class="signal-list">${incidentRows(incidents, 4)}</div><div class="panel-footer"><span>${incidents.length} active signal${incidents.length === 1 ? '' : 's'}</span><button class="text-action" data-nav="incidents">Open incident desk</button></div></article>
     </section>
     <section class="panel service-panel"><div class="panel-heading"><div><div class="panel-title">Service health</div><div class="panel-subtitle">5-minute detector signals · SLO budget uses its own rolling window</div></div><button class="text-action" data-nav="services">Service inventory ↗</button></div><div class="table-wrap"><table class="service-table"><thead><tr><th>SERVICE</th><th>HEALTH</th><th>5XX (5M)</th><th>P95 (5M)</th><th>ERROR BUDGET*</th><th>LAST SIGNAL</th></tr></thead><tbody>${serviceRows(services)}</tbody></table></div><div class="panel-footer"><span>*Budget is calculated over the configured SLO window, not the selected chart range.</span><button class="text-action" data-nav="services">All services ↗</button></div></section>
-    <div class="footer-note">Signals are based on received telemetry. “Healthy” means no configured detector is currently firing; it is not a guarantee of end-user availability.</div>`
+    <section class="panel service-panel"><div class="panel-heading"><div><div class="panel-title">Dependency calls</div><div class="panel-subtitle">Outbound client-span evidence · targets are logical service names or technology categories, never raw URLs or hosts</div></div><span class="planned-tag">${number((overview?.dependencies || []).length)} edges</span></div><div class="table-wrap"><table class="service-table"><thead><tr><th>SOURCE SERVICE</th><th>DEPENDENCY</th><th>CALLS</th><th>ERROR RATE</th><th>AVG LATENCY</th><th>LAST CALL</th></tr></thead><tbody>${dependencyRows(overview?.dependencies || [])}</tbody></table></div><div class="panel-footer"><span>Aggregated over the selected dashboard window.</span><span class="muted">OTLP CLIENT spans</span></div></section>
+    <div class="footer-note">Signals are based on received telemetry. “Healthy” means no configured detector is currently firing; it is not a guarantee of end-user availability. Dependency edges are sampled trace evidence, not a complete service topology.</div>`
   bindShared()
   $('#window-select').addEventListener('change', (event) => { state.windowHours = Number(event.target.value); void refresh() })
   $('#seed-demo').addEventListener('click', () => void seedDemo())

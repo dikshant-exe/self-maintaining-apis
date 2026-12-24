@@ -93,3 +93,32 @@ class RecommendationOut(BaseModel):
     mode: Literal["recommendation_only"] = "recommendation_only"
     recommendation: str
     prohibited_automatic_actions: list[str]
+
+
+
+class DependencySpan(BaseModel):
+    """Redacted outbound dependency evidence extracted from an OTLP CLIENT span."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trace_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    span_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    parent_span_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+    source_service: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
+    dependency: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
+    dependency_type: Literal["http", "database", "rpc", "messaging", "service"]
+    operation: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    status_code: int | None = Field(default=None, ge=100, le=599)
+    is_error: bool
+    latency_ms: float = Field(ge=0, le=600_000, allow_inf_nan=False)
+    observed_at: datetime
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_timezone_aware_observation(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("observed_at must include a timezone")
+        normalized = value.astimezone(timezone.utc)
+        if normalized > datetime.now(timezone.utc) + timedelta(minutes=2):
+            raise ValueError("observed_at is too far in the future")
+        return normalized

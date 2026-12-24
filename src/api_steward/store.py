@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from api_steward.models import RequestEvent
+from api_steward.models import DependencySpan, RequestEvent
 
 
 class RouteCardinalityExceeded(ValueError):
@@ -33,7 +33,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 1:
+            if current_schema > 2:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
@@ -91,7 +91,33 @@ class Store:
                     ON ingest_usage(minute_bucket);
                 """
             )
-            db.execute("PRAGMA user_version = 1")
+            if current_schema < 2:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    """CREATE TABLE IF NOT EXISTS dependency_spans (
+                        trace_id TEXT NOT NULL,
+                        span_id TEXT NOT NULL,
+                        parent_span_id TEXT,
+                        source_service TEXT NOT NULL,
+                        dependency TEXT NOT NULL,
+                        dependency_type TEXT NOT NULL,
+                        operation TEXT NOT NULL,
+                        status_code INTEGER,
+                        is_error INTEGER NOT NULL,
+                        latency_ms REAL NOT NULL,
+                        observed_at TEXT NOT NULL,
+                        PRIMARY KEY(trace_id, span_id)
+                    )"""
+                )
+                db.execute(
+                    """CREATE INDEX IF NOT EXISTS idx_dependency_source_time
+                       ON dependency_spans(source_service, observed_at)"""
+                )
+                db.execute(
+                    """CREATE INDEX IF NOT EXISTS idx_dependency_target_time
+                       ON dependency_spans(dependency, observed_at)"""
+                )
+                db.execute("PRAGMA user_version = 2")
 
     def schema_version(self) -> int:
         with self.connect() as db:
@@ -119,16 +145,58 @@ class Store:
         max_routes_per_service: int | None = None,
         route_window_days: int = 30,
     ) -> int:
-        values = [self._event_values(event) for event in events]
-        if not values:
-            return 0
+        inserted, _ = self.insert_telemetry(
+            events,
+            (),
+            max_routes_per_service=max_routes_per_service,
+            route_window_days=route_window_days,
+        )
+        return inserted
+
+    def insert_dependency_spans(self, spans: Iterable[DependencySpan]) -> int:
+        _, inserted = self.insert_telemetry((), spans)
+        return inserted
+
+    def insert_telemetry(
+        self,
+        events: Iterable[RequestEvent],
+        dependency_spans: Iterable[DependencySpan],
+        *,
+        max_routes_per_service: int | None = None,
+        route_window_days: int = 30,
+    ) -> tuple[int, int]:
+        """Atomically persist request events and dependency evidence.
+
+        Request idempotency, dependency idempotency and route-cardinality
+        enforcement share one SQLite write transaction. A rejected route batch
+        cannot leave request rows or dependency rows partially committed.
+        """
+        event_values = [self._event_values(event) for event in events]
+        dependency_values = [
+            (
+                span.trace_id,
+                span.span_id,
+                span.parent_span_id,
+                span.source_service,
+                span.dependency,
+                span.dependency_type,
+                span.operation,
+                span.status_code,
+                int(span.is_error),
+                span.latency_ms,
+                span.observed_at.astimezone(timezone.utc).isoformat(),
+            )
+            for span in dependency_spans
+        ]
+        if not event_values and not dependency_values:
+            return 0, 0
         if max_routes_per_service is not None and max_routes_per_service < 1:
             raise ValueError("max_routes_per_service must be positive")
         if route_window_days < 1:
             raise ValueError("route_window_days must be positive")
 
         routes_by_service: dict[str, set[str]] = {}
-        for value in values:
+        for value in event_values:
             routes_by_service.setdefault(value[1], set()).add(value[2])
         route_cutoff = (
             datetime.now(timezone.utc) - timedelta(days=route_window_days)
@@ -161,13 +229,15 @@ class Store:
                 for service, routes in routes_by_service.items():
                     known_routes[service] = matching_routes(db, service, routes)
 
-            before = db.total_changes
-            db.executemany(
-                """INSERT OR IGNORE INTO events
-                   (event_id, service, route, method, status_code, latency_ms, observed_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                values,
-            )
+            before_events = db.total_changes
+            if event_values:
+                db.executemany(
+                    """INSERT OR IGNORE INTO events
+                       (event_id, service, route, method, status_code, latency_ms, observed_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    event_values,
+                )
+            inserted_events = db.total_changes - before_events
 
             if max_routes_per_service is not None:
                 for service, requested_routes in routes_by_service.items():
@@ -189,7 +259,62 @@ class Store:
                             f"within the {route_window_days}-day retention window"
                         )
 
-            return db.total_changes - before
+            before_dependencies = db.total_changes
+            if dependency_values:
+                db.executemany(
+                    """INSERT OR IGNORE INTO dependency_spans
+                       (trace_id, span_id, parent_span_id, source_service, dependency,
+                        dependency_type, operation, status_code, is_error, latency_ms, observed_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    dependency_values,
+                )
+            inserted_dependencies = db.total_changes - before_dependencies
+            return inserted_events, inserted_dependencies
+
+    def dependency_summaries_since(
+        self,
+        since: datetime,
+        *,
+        until: datetime | None = None,
+        service: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        upper = (until or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        query = """SELECT source_service, dependency, dependency_type, operation,
+                          COUNT(*) AS call_count,
+                          SUM(is_error) AS error_count,
+                          AVG(latency_ms) AS average_latency_ms,
+                          MAX(observed_at) AS latest_call_at
+                   FROM dependency_spans
+                   WHERE observed_at >= ? AND observed_at <= ?"""
+        params: tuple[Any, ...] = (since.astimezone(timezone.utc).isoformat(), upper)
+        if service:
+            query += " AND source_service = ?"
+            params = (*params, service)
+        query += """ GROUP BY source_service, dependency, dependency_type, operation
+                     ORDER BY call_count DESC, source_service ASC, dependency ASC
+                     LIMIT ?"""
+        params = (*params, limit)
+        with self.connect() as db:
+            rows = db.execute(query, params).fetchall()
+        return [
+            {
+                "source_service": row["source_service"],
+                "dependency": row["dependency"],
+                "dependency_type": row["dependency_type"],
+                "operation": row["operation"],
+                "call_count": int(row["call_count"] or 0),
+                "error_count": int(row["error_count"] or 0),
+                "error_rate": (
+                    round(int(row["error_count"] or 0) / int(row["call_count"]), 4)
+                    if int(row["call_count"] or 0)
+                    else 0.0
+                ),
+                "average_latency_ms": round(float(row["average_latency_ms"] or 0), 2),
+                "latest_call_at": row["latest_call_at"],
+            }
+            for row in rows
+        ]
 
     def recent_events(
         self, service: str, since: datetime, until: datetime | None = None
@@ -291,6 +416,10 @@ class Store:
                 "DELETE FROM events WHERE observed_at < ?",
                 (event_cutoff,),
             ).rowcount
+            deleted_dependencies = db.execute(
+                "DELETE FROM dependency_spans WHERE observed_at < ?",
+                (event_cutoff,),
+            ).rowcount
             deleted_actions = db.execute(
                 "DELETE FROM action_dry_runs WHERE created_at < ?",
                 (action_cutoff,),
@@ -313,6 +442,7 @@ class Store:
 
         return {
             "events": max(0, deleted_events),
+            "dependency_spans": max(0, deleted_dependencies),
             "actions": max(0, deleted_actions),
             "incidents": max(0, deleted_incidents),
             "quota_buckets": max(0, deleted_quota_buckets),

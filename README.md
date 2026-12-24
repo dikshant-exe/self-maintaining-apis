@@ -2,26 +2,26 @@
 
 > Working implementation name: API Steward. Product name and trademark checks are not final.
 
-API Steward is an early, self-hosted API reliability control plane. It ingests normalized request events and OpenTelemetry server traces, evaluates deterministic reliability signals, tracks incident evidence and exposes a restricted action simulator.
+API Steward is an early, self-hosted API reliability control plane. It ingests normalized request events and OpenTelemetry server/client spans, evaluates deterministic reliability signals, tracks incident evidence and exposes a restricted action simulator.
 
 **This is an engineering prototype, not a production self-healing system.** It does not execute infrastructure changes, deploy or roll back code, send notifications, or modify customer data.
 
-## What works in v0.3.0
+## What works in v0.4.0
 
 - FastAPI control plane with liveness and database-readiness endpoints.
-- SQLite persistence in WAL mode for normalized events, incidents and dry-run records.
+- SQLite persistence in WAL mode for normalized events, redacted dependency spans, incidents and dry-run records.
 - Single-event and single-service batched event ingestion with idempotency.
 - Service-scoped bearer credentials with constant-time token comparisons.
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
 - Per-service normalized route-template cardinality caps, evaluated within the event-retention window.
 - Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
-- SQLite schema-version guard using `PRAGMA user_version`.
-- OTLP/HTTP JSON ingestion for HTTP SERVER spans through an OpenTelemetry Collector.
-- Whitelisted telemetry mapping: service identity, route template, HTTP method, response status, span duration and end time.
+- Versioned SQLite schema upgrade from v1 to v2 using `PRAGMA user_version`, including dependency-span storage.
+- OTLP/HTTP JSON ingestion for HTTP SERVER and CLIENT spans through an OpenTelemetry Collector.
+- Whitelisted server-span mapping for request events, plus redacted client-span dependency edges. Logical service or technology labels, bounded operation, error outcome and latency are retained; raw URLs, network hosts, SQL text, headers and span status messages are discarded.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
 - Incident open/update/resolve lifecycle with structured evidence.
 - Rolling 5xx-based availability SLO and error-budget calculations.
-- Route-level request summaries and Prometheus-compatible /metrics.
+- Route-level request summaries, dependency summaries at `/v1/dependencies` and `/v1/services/{service}/dependencies`, and Prometheus-compatible /metrics.
 - Responsive local dashboard for overview, services, route evidence, incidents, simulations and configuration.
 - A dry-run owner-notification action. No external side effect occurs.
 - Automated API, ingestion, configuration and demo-service tests.
@@ -40,7 +40,7 @@ For local unit tests, the test client uses isolated service credentials. To inte
 
 ### Data retention
 
-By default, the control plane retains request events for 30 days, resolved incidents for 90 days, and dry-run action records for 180 days. It runs a cleanup pass on startup and then every hour. Open incidents are never removed. A resolved incident is retained while a non-expired action record still references it. Retention periods and the cleanup interval are configurable with the `API_STEWARD_*_RETENTION_*` variables in `.env.example`. The route-template cap defaults to 500 distinct route paths per service and can be changed with `API_STEWARD_MAX_ROUTES_PER_SERVICE`. HTTP methods do not consume separate route slots. Route counts use the same event-retention window.
+By default, the control plane retains request events and redacted dependency spans for 30 days, resolved incidents for 90 days, and dry-run action records for 180 days. It runs a cleanup pass on startup and then every hour. Open incidents are never removed. A resolved incident is retained while a non-expired action record still references it. Retention periods and the cleanup interval are configurable with the `API_STEWARD_*_RETENTION_*` variables in `.env.example`. The route-template cap defaults to 500 distinct route paths per service and can be changed with `API_STEWARD_MAX_ROUTES_PER_SERVICE`. HTTP methods do not consume separate route slots. Route counts use the same event-retention window. Redacted dependency spans share the request-event retention period.
 
 Cleanup is transactional in SQLite. It is a single-node local-storage policy, not a legal/compliance retention guarantee or a substitute for backups. If you change retention values, restart the application to apply the new schedule.
 

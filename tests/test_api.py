@@ -453,7 +453,13 @@ def test_retention_cleanup_prunes_expired_data_without_deleting_open_or_referenc
         dry_run_retention_days=30,
     )
 
-    assert counts == {"events": 1, "actions": 1, "incidents": 2, "quota_buckets": 0}
+    assert counts == {
+        "events": 1,
+        "dependency_spans": 0,
+        "actions": 1,
+        "incidents": 2,
+        "quota_buckets": 0,
+    }
     assert [row["event_id"] for row in store.list_recent_events(limit=100, until=now)] == ["recent-event"]
     assert store.get_incident(old_unreferenced) is None
     assert store.get_incident(old_with_expired_action) is None
@@ -525,8 +531,40 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
 
     database_path = str(tmp_path / "schema-version.sqlite3")
     store = Store(database_path)
+    from api_steward.models import RequestEvent
+
+    preserved_event = RequestEvent(
+        event_id="pre-migration-event",
+        service="migration-api",
+        route="/v1/migration",
+        method="GET",
+        status_code=200,
+        latency_ms=12,
+        observed_at=datetime.now(timezone.utc),
+    )
+    assert store.insert_event(preserved_event)
     with store.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 1
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 2
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
+        ).fetchone() is not None
+
+    # Simulate a database created by v0.3 (schema v1) and verify the v0.4
+    # migration creates dependency storage before advancing the schema version.
+    with sqlite3.connect(database_path) as db:
+        db.execute("DROP TABLE dependency_spans")
+        db.execute("PRAGMA user_version = 1")
+
+    upgraded = Store(database_path)
+    with upgraded.connect() as db:
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 2
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
+        ).fetchone() is not None
+    assert [
+        row["event_id"]
+        for row in upgraded.list_recent_events(limit=10, until=datetime.now(timezone.utc))
+    ] == ["pre-migration-event"]
 
     with sqlite3.connect(database_path) as db:
         db.execute("PRAGMA user_version = 99")
@@ -650,3 +688,234 @@ def test_route_cardinality_rejects_whole_batch_without_partial_insert(client, mo
 
     stored = client.get("/v1/events?service=checkout-api&limit=100").json()
     assert [item["event_id"] for item in stored] == ["event-870"]
+
+
+
+def test_otlp_client_spans_create_redacted_dependency_edges(client):
+    from datetime import timedelta
+
+    end = datetime.now(timezone.utc)
+    server_start = end - timedelta(milliseconds=80)
+    client_start = end - timedelta(milliseconds=35)
+    trace_id = "0af7651916cd43dd8448eb211c80319e"
+    server_span_id = "b7ad6b7169203331"
+    client_span_id = "b7ad6b7169203332"
+    payload = {
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [{"key": "service.name", "value": {"stringValue": "orders-api"}}]
+            },
+            "scopeSpans": [{"spans": [
+                {
+                    "traceId": trace_id,
+                    "spanId": server_span_id,
+                    "kind": "SPAN_KIND_SERVER",
+                    "startTimeUnixNano": str(int(server_start.timestamp() * 1_000_000_000)),
+                    "endTimeUnixNano": str(int(end.timestamp() * 1_000_000_000)),
+                    "attributes": [
+                        {"key": "http.request.method", "value": {"stringValue": "POST"}},
+                        {"key": "http.response.status_code", "value": {"intValue": "200"}},
+                        {"key": "http.route", "value": {"stringValue": "/v1/orders"}},
+                    ],
+                },
+                {
+                    "traceId": trace_id,
+                    "spanId": client_span_id,
+                    "parentSpanId": server_span_id,
+                    "kind": "SPAN_KIND_CLIENT",
+                    "startTimeUnixNano": str(int(client_start.timestamp() * 1_000_000_000)),
+                    "endTimeUnixNano": str(int((client_start + timedelta(milliseconds=30)).timestamp() * 1_000_000_000)),
+                    "status": {"code": 2, "message": "private exception text must not persist"},
+                    "attributes": [
+                        {"key": "http.request.method", "value": {"stringValue": "POST"}},
+                        {"key": "http.response.status_code", "value": {"intValue": "503"}},
+                        {"key": "server.service.name", "value": {"stringValue": "payments-api"}},
+                        {"key": "server.address", "value": {"stringValue": "payments.internal.cluster"}},
+                        {"key": "url.full", "value": {"stringValue": "https://payments.internal/charge?customer=private"}},
+                        {"key": "http.request.header.authorization", "value": {"stringValue": "Bearer never-store-this"}},
+                        {"key": "db.query.text", "value": {"stringValue": "SELECT * FROM private_customer_table"}},
+                    ],
+                },
+            ]}],
+        }],
+    }
+
+    response = client.post(
+        "/v1/otlp/v1/traces",
+        json=payload,
+        headers={"Authorization": "Bearer orders-test-token-0123456789abcdef-012345"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {}
+
+    # CLIENT spans are dependency evidence, not inbound API request samples.
+    request_events = client.get("/v1/events?service=orders-api").json()
+    assert len(request_events) == 1
+    assert request_events[0]["route"] == "/v1/orders"
+    overview = client.get("/v1/overview?window_hours=24").json()
+    assert overview["summary"]["request_count"] == 1
+
+    dependencies = client.get("/v1/dependencies?service=orders-api").json()
+    assert len(dependencies) == 1
+    edge = dependencies[0]
+    assert edge["source_service"] == "orders-api"
+    assert edge["dependency"] == "payments-api"
+    assert edge["dependency_type"] == "service"
+    assert edge["operation"] == "POST"
+    assert edge["call_count"] == 1
+    assert edge["error_count"] == 1
+    assert edge["error_rate"] == 1.0
+
+    serialized = str(dependencies)
+    assert "payments.internal" not in serialized
+    assert "customer=private" not in serialized
+    assert "Bearer never-store-this" not in serialized
+    assert "private_customer_table" not in serialized
+    assert "private exception text" not in serialized
+
+    service_edges = client.get("/v1/services/orders-api/dependencies").json()
+    assert service_edges == dependencies
+    overview_edges = client.get("/v1/overview?window_hours=24").json()["dependencies"]
+    assert overview_edges == dependencies
+
+
+def test_otlp_database_client_span_is_grouped_by_database_system_without_query_text(client):
+    from datetime import timedelta
+
+    from api_steward.otlp import parse_otlp_traces
+
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(milliseconds=24)
+    payload = {
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [{"key": "service.name", "value": {"stringValue": "checkout-api"}}]
+            },
+            "scopeSpans": [{"spans": [{
+                "traceId": "0af7651916cd43dd8448eb211c80319f",
+                "spanId": "b7ad6b7169203334",
+                "kind": "SPAN_KIND_CLIENT",
+                "startTimeUnixNano": str(int(start.timestamp() * 1_000_000_000)),
+                "endTimeUnixNano": str(int(end.timestamp() * 1_000_000_000)),
+                "attributes": [
+                    {"key": "db.system.name", "value": {"stringValue": "PostgreSQL"}},
+                    {"key": "db.operation.name", "value": {"stringValue": "SELECT"}},
+                    {"key": "db.query.text", "value": {"stringValue": "SELECT secret_column FROM secret_table"}},
+                    {"key": "server.address", "value": {"stringValue": "10.0.0.9"}},
+                ],
+            }]}],
+        }],
+    }
+    parsed = parse_otlp_traces(payload)
+    assert len(parsed.dependencies) == 1
+    dependency = parsed.dependencies[0]
+    assert dependency.dependency == "db:postgresql"
+    assert dependency.dependency_type == "database"
+    assert dependency.operation == "SELECT"
+    assert "secret_table" not in dependency.model_dump_json()
+    assert "10.0.0.9" not in dependency.model_dump_json()
+
+
+def test_dependency_span_insert_is_idempotent_and_retention_prunes_old_spans(tmp_path):
+    from datetime import timedelta
+
+    from api_steward.models import DependencySpan
+    from api_steward.store import Store
+
+    store = Store(str(tmp_path / "dependency-retention.sqlite3"))
+    now = datetime.now(timezone.utc)
+
+    def span(span_id: str, observed_at: datetime) -> DependencySpan:
+        return DependencySpan(
+            trace_id="0af7651916cd43dd8448eb211c80319f",
+            span_id=span_id,
+            source_service="orders-api",
+            dependency="payments-api",
+            dependency_type="service",
+            operation="POST",
+            status_code=200,
+            is_error=False,
+            latency_ms=15,
+            observed_at=observed_at,
+        )
+
+    old = span("b7ad6b7169203335", now - timedelta(days=10))
+    recent = span("b7ad6b7169203336", now - timedelta(days=1))
+    assert store.insert_dependency_spans([old, recent]) == 2
+    assert store.insert_dependency_spans([old, recent]) == 0
+
+    counts = store.cleanup_retention(
+        now=now,
+        event_retention_days=7,
+        resolved_incident_retention_days=90,
+        dry_run_retention_days=180,
+    )
+    assert counts["dependency_spans"] == 1
+
+
+
+def test_telemetry_transaction_rolls_back_events_and_dependencies_together_on_route_cap(tmp_path):
+    from datetime import datetime, timezone
+
+    import pytest
+
+    from api_steward.models import DependencySpan, RequestEvent
+    from api_steward.store import RouteCardinalityExceeded, Store
+
+    store = Store(str(tmp_path / "atomic-telemetry.sqlite3"))
+    now = datetime.now(timezone.utc)
+
+    existing = RequestEvent(
+        event_id="existing-event",
+        service="atomic-api",
+        route="/v1/items/{item_id}",
+        method="GET",
+        status_code=200,
+        latency_ms=10,
+        observed_at=now,
+    )
+    assert store.insert_events([existing], max_routes_per_service=1) == 1
+
+    rejected_event = RequestEvent(
+        event_id="rejected-event",
+        service="atomic-api",
+        route="/v1/orders/{order_id}",
+        method="POST",
+        status_code=503,
+        latency_ms=40,
+        observed_at=now,
+    )
+    dependency = DependencySpan(
+        trace_id="0af7651916cd43dd8448eb211c80319e",
+        span_id="b7ad6b7169203337",
+        source_service="atomic-api",
+        dependency="payments-api",
+        dependency_type="service",
+        operation="POST",
+        status_code=503,
+        is_error=True,
+        latency_ms=20,
+        observed_at=now,
+    )
+
+    with pytest.raises(RouteCardinalityExceeded):
+        store.insert_telemetry(
+            [rejected_event],
+            [dependency],
+            max_routes_per_service=1,
+        )
+
+    with store.connect() as db:
+        event_ids = [
+            row["event_id"]
+            for row in db.execute(
+                "SELECT event_id FROM events WHERE service = 'atomic-api' ORDER BY event_id"
+            ).fetchall()
+        ]
+        dependency_count = int(
+            db.execute(
+                "SELECT COUNT(*) FROM dependency_spans WHERE source_service = 'atomic-api'"
+            ).fetchone()[0]
+        )
+    assert event_ids == ["existing-event"]
+    assert dependency_count == 0

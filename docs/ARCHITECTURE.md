@@ -15,10 +15,10 @@ Customer APIs and services
 The current code is deliberately smaller:
 - FastAPI receives normalized request events at POST /v1/events and /v1/events/batch.
 - Pydantic rejects unknown fields; request/response bodies and credentials are not accepted.
-- SQLite persists events, incidents, dry-run actions, ingestion quotas and a schema version.
+- SQLite persists normalized request events, redacted dependency spans, incidents, dry-run actions and ingestion quotas.
 - Startup and periodic retention cleanup prune old events, expired dry-run records and eligible resolved incidents.
 - Per-service route cardinality is bounded over the same event-retention window; event insertion and limit evaluation share a SQLite write transaction.
-- OTLP/HTTP JSON trace intake maps HTTP SERVER spans to normalized request events.
+- OTLP/HTTP JSON trace intake maps HTTP SERVER spans to normalized request events and redacted CLIENT spans to dependency evidence.
 - A deterministic detector evaluates the latest five-minute window.
 - Service status is healthy, degraded or insufficient_data.
 - Incidents open, update and resolve based on 5xx error-rate and p95-latency thresholds.
@@ -50,7 +50,7 @@ The current code is deliberately smaller:
 - incidents: service, signal type, severity, status, evidence and lifecycle timestamps.
 - action_dry_runs: incident, action name, simulation status and timestamp.
 - ingest_usage: per-service fixed-minute request and event quota counters.
-- SQLite `PRAGMA user_version`: current schema version (1); initialization rejects a database created by a newer unsupported schema.
+- SQLite `PRAGMA user_version`: current schema version (2), with a transactional v1-to-v2 migration that creates dependency-span storage; initialization rejects a database created by a newer unsupported schema.
 
 Future entities may include users, service registrations, API contracts, SLOs, deployments, traces, runbooks, policies, approvals, action attempts and audit events.
 
@@ -71,14 +71,25 @@ FastAPI app using OTel SDK
   -> OTLP/HTTP JSON (traces only)
   -> POST /v1/otlp/v1/traces
   -> whitelist service.name / http.route / method / status / duration
-  -> ignore CLIENT spans and validate time, route and field bounds
-  -> normalized events in SQLite with idempotent event IDs
-  -> five-minute detector and incident evidence
-  -> dashboard, SLO estimate, Prometheus gauges and simulated action ledger
+  -> normalize SERVER spans into request events and CLIENT spans into redacted dependency evidence
+  -> discard URLs, host addresses, query text, headers, span events and status messages
+  -> idempotently persist request and dependency records in SQLite schema v2
+  -> five-minute detector, incident evidence and dependency aggregation
+  -> dashboard, SLO estimate, dependency map, Prometheus gauges and simulated action ledger
 
-The receiver returns OTLP-compatible ExportTraceServiceResponse JSON. It accepts trace exports only and requires the Collector exporter to use JSON encoding. Only normalized fields are persisted; unrecognized span attributes are discarded.
+The receiver returns OTLP-compatible ExportTraceServiceResponse JSON. It accepts trace exports only and requires the Collector exporter to use JSON encoding. SERVER spans become request events; CLIENT spans become redacted dependency records when a safe logical target can be derived. Logical `server.service.name` and legacy `peer.service` labels are preferred; otherwise only technology categories such as `db:postgresql` or `http:remote` are stored. Raw `server.address`, `url.full`, SQL/query text, headers, span events and status messages are not persisted. Unrecognized span attributes are discarded.
 
 The dashboard is served as static HTML/CSS/JavaScript from FastAPI. It polls read-only endpoints every 30 seconds, pauses when the document is hidden, escapes telemetry-derived strings and labels detector and SLO windows separately.
 
 ## Current trust assumptions
 The prototype assumes one trusted local operator. Service-scoped bearer credentials protect ingestion writes only. Read/dashboard endpoints still have no user authentication, tenant boundaries or role model. Keep the API and Collector on localhost or a trusted private network. The default retention worker is single-node SQLite housekeeping, not a compliance archive or distributed lifecycle service.
+
+
+## Dependency evidence (v0.4)
+The OTLP parser processes HTTP CLIENT spans separately from HTTP SERVER request spans. It uses the resource service.name as the source service and derives a safe logical target from server.service.name or the legacy peer.service attribute where available. When no service identity exists, it groups by a technology category (database system, RPC service, messaging system or http:remote).
+
+Dependency records contain trace/span IDs, optional parent span ID, source service, logical dependency, dependency type, a bounded operation label, response/status outcome, latency and end time. They intentionally exclude server.address, network.peer.address, url.full, URL query, SQL text, headers, span events and span status messages.
+
+Aggregations are available through GET /v1/dependencies and GET /v1/services/{service}/dependencies, and are shown on the overview dashboard. These are sampled telemetry edges, not a complete distributed trace store or proof that a dependency caused an incident.
+
+SQLite schema v2 adds dependency_spans and its source/target time indexes. Existing v1 databases are upgraded transactionally on startup; existing event, incident and action records are retained. Dependency evidence uses the same event-retention window.

@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from api_steward.detector import Detector
 from api_steward.models import (
+    DependencySpan,
     EventAccepted,
     EventBatch,
     EventBatchAccepted,
@@ -81,7 +82,7 @@ async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="API Steward",
     summary="A policy-governed API reliability engine",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=app_lifespan,
     description=(
         "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
@@ -205,6 +206,30 @@ def readiness() -> dict[str, str]:
     return {"status": "ready", "database": "available"}
 
 
+def _insert_otel_telemetry(
+    events: list[RequestEvent],
+    dependencies: list[DependencySpan],
+) -> tuple[int, int]:
+    """Persist server events and client dependency evidence atomically."""
+    earliest_accepted = datetime.now(timezone.utc) - timedelta(days=settings.event_retention_days)
+    if any(event.observed_at < earliest_accepted for event in events) or any(
+        span.observed_at < earliest_accepted for span in dependencies
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="OTLP event is older than the configured event-retention window",
+        )
+    try:
+        return store.insert_telemetry(
+            events,
+            dependencies,
+            max_routes_per_service=settings.max_routes_per_service,
+            route_window_days=settings.event_retention_days,
+        )
+    except RouteCardinalityExceeded as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 def _evaluate_services(service_names: set[str]) -> int:
     now = datetime.now(timezone.utc)
     for service_name in service_names:
@@ -261,9 +286,10 @@ async def ingest_otlp_traces(
 ) -> dict[str, Any]:
     """Accept one service's OTLP/HTTP JSON trace export from an OpenTelemetry Collector.
 
-    The receiver maps SERVER spans only and retains a strict attribute allowlist.
-    Configure the Collector exporter with encoding: json and a service-scoped
-    bearer token. One resource service per export keeps authorization unambiguous.
+    SERVER spans become normalized request events; CLIENT spans become redacted
+    dependency evidence. Configure the Collector exporter with JSON encoding and
+    a service-scoped bearer token. One resource service per export keeps
+    authorization unambiguous.
     """
     authenticated_service = _authenticated_service(authorization)
     content_length = request.headers.get("content-length")
@@ -305,16 +331,16 @@ async def ingest_otlp_traces(
     if service is not None:
         _authorize_service(service, authenticated_service)
         _enforce_ingest_quota(service, event_cost=max(1, parsed.received_spans))
-    _insert_ingest_events(parsed.events)
+    _insert_otel_telemetry(parsed.events, parsed.dependencies)
     _evaluate_services({event.service for event in parsed.events})
     # Keep the response compatible with the OTLP ExportTraceServiceResponse schema.
-    # Client spans are intentionally ignored, not rejected, because they are outside
-    # this receiver's server-request SLI scope.
+    # Client spans are stored as separate dependency evidence and do not affect
+    # inbound request SLIs or server request volume.
     if parsed.rejected_spans:
         return {
             "partialSuccess": {
                 "rejectedSpans": str(parsed.rejected_spans),
-                "errorMessage": "Some spans could not be mapped to normalized HTTP server events.",
+                "errorMessage": "Some spans could not be mapped to normalized request or dependency evidence.",
             }
         }
     return {}
@@ -380,6 +406,37 @@ def service_routes(
     now = datetime.now(timezone.utc)
     since = now - timedelta(hours=window_hours)
     return store.route_summaries_since(service, since, until=now)
+
+
+@app.get("/v1/dependencies")
+def list_dependencies(
+    window_hours: int = Query(default=24, ge=1, le=168),
+    service: str | None = Query(default=None, max_length=128),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=window_hours)
+    return store.dependency_summaries_since(
+        since,
+        until=now,
+        service=service,
+        limit=limit,
+    )
+
+
+@app.get("/v1/services/{service}/dependencies")
+def service_dependencies(
+    service: str,
+    window_hours: int = Query(default=24, ge=1, le=168),
+) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=window_hours)
+    return store.dependency_summaries_since(
+        since,
+        until=now,
+        service=service,
+        limit=200,
+    )
 
 
 def incident_to_model(row: Any) -> IncidentOut:
@@ -525,6 +582,7 @@ def dashboard_overview(
         },
         "timeline": store.timeline_since(since, bucket_count=24),
         "services": services,
+        "dependencies": store.dependency_summaries_since(since, until=now, limit=20),
         "incidents": active_incidents[:8],
         "actions": [dict(row) for row in store.list_dry_runs()[:8]],
     }
