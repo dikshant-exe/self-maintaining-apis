@@ -618,6 +618,48 @@ class Store:
             for row in rows
         ]
 
+    def get_event(self, event_id: str) -> sqlite3.Row | None:
+        with self.connect() as db:
+            return db.execute(
+                "SELECT * FROM events WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+
+    def dependencies_for_server_span(
+        self,
+        *,
+        trace_id: str,
+        span_id: str,
+        source_service: str,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Return redacted CLIENT spans whose parent is this exact SERVER span."""
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT span_id, dependency, dependency_type, operation,
+                          status_code, is_error, latency_ms, observed_at
+                   FROM dependency_spans
+                   WHERE trace_id = ?
+                     AND parent_span_id = ?
+                     AND source_service = ?
+                   ORDER BY observed_at ASC, span_id ASC
+                   LIMIT ?""",
+                (trace_id, span_id, source_service, limit),
+            ).fetchall()
+        return [
+            {
+                "span_id": row["span_id"],
+                "dependency": row["dependency"],
+                "dependency_type": row["dependency_type"],
+                "operation": row["operation"],
+                "status_code": int(row["status_code"]) if row["status_code"] is not None else None,
+                "is_error": bool(row["is_error"]),
+                "latency_ms": round(float(row["latency_ms"]), 2),
+                "observed_at": row["observed_at"],
+            }
+            for row in rows
+        ]
+
     def list_recent_events(
         self, limit: int = 100, service: str | None = None, until: datetime | None = None
     ) -> list[sqlite3.Row]:

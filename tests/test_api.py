@@ -699,6 +699,7 @@ def test_otlp_client_spans_create_redacted_dependency_edges(client):
     client_start = end - timedelta(milliseconds=35)
     trace_id = "0af7651916cd43dd8448eb211c80319e"
     server_span_id = "b7ad6b7169203331"
+    sibling_server_span_id = "b7ad6b7169203333"
     client_span_id = "b7ad6b7169203332"
     payload = {
         "resourceSpans": [{
@@ -720,6 +721,18 @@ def test_otlp_client_spans_create_redacted_dependency_edges(client):
                 },
                 {
                     "traceId": trace_id,
+                    "spanId": sibling_server_span_id,
+                    "kind": "SPAN_KIND_SERVER",
+                    "startTimeUnixNano": str(int(server_start.timestamp() * 1_000_000_000)),
+                    "endTimeUnixNano": str(int(end.timestamp() * 1_000_000_000)),
+                    "attributes": [
+                        {"key": "http.request.method", "value": {"stringValue": "GET"}},
+                        {"key": "http.response.status_code", "value": {"intValue": "200"}},
+                        {"key": "http.route", "value": {"stringValue": "/v1/inventory"}},
+                    ],
+                },
+                {
+                    "traceId": trace_id,
                     "spanId": client_span_id,
                     "parentSpanId": server_span_id,
                     "kind": "SPAN_KIND_CLIENT",
@@ -733,7 +746,10 @@ def test_otlp_client_spans_create_redacted_dependency_edges(client):
                         {"key": "http.response.status_code", "value": {"intValue": "503"}},
                         {"key": "server.service.name", "value": {"stringValue": "payments-api"}},
                         {"key": "server.address", "value": {"stringValue": "payments.internal.cluster"}},
-                        {"key": "url.full", "value": {"stringValue": "https://payments.internal/charge?customer=private"}},
+                        {
+                            "key": "url.full",
+                            "value": {"stringValue": "https://payments.internal/charge?customer=private"},
+                        },
                         {
                             "key": "http.request.header.authorization",
                             "value": {"stringValue": "Bearer never-store-this"},
@@ -755,10 +771,29 @@ def test_otlp_client_spans_create_redacted_dependency_edges(client):
 
     # CLIENT spans are dependency evidence, not inbound API request samples.
     request_events = client.get("/v1/events?service=orders-api").json()
-    assert len(request_events) == 1
-    assert request_events[0]["route"] == "/v1/orders"
+    assert len(request_events) == 2
+    assert {event["route"] for event in request_events} == {"/v1/orders", "/v1/inventory"}
     overview = client.get("/v1/overview?window_hours=24").json()
-    assert overview["summary"]["request_count"] == 1
+    assert overview["summary"]["request_count"] == 2
+
+    request_detail = client.get(
+        f"/v1/events/otlp-{trace_id}-{server_span_id}/dependencies"
+    )
+    assert request_detail.status_code == 200
+    request_evidence = request_detail.json()
+    assert request_evidence["event"]["event_id"] == f"otlp-{trace_id}-{server_span_id}"
+    assert len(request_evidence["dependencies"]) == 1
+    child_call = request_evidence["dependencies"][0]
+    assert child_call["span_id"] == client_span_id
+    assert child_call["dependency"] == "payments-api"
+    assert child_call["is_error"] is True
+    assert "payments.internal" not in str(request_evidence)
+
+    sibling_detail = client.get(
+        f"/v1/events/otlp-{trace_id}-{sibling_server_span_id}/dependencies"
+    )
+    assert sibling_detail.status_code == 200
+    assert sibling_detail.json()["dependencies"] == []
 
     dependencies = client.get("/v1/dependencies?service=orders-api").json()
     assert len(dependencies) == 1
@@ -924,3 +959,20 @@ def test_telemetry_transaction_rolls_back_events_and_dependencies_together_on_ro
         )
     assert event_ids == ["existing-event"]
     assert dependency_count == 0
+
+
+
+def test_request_dependency_endpoint_returns_empty_for_non_otlp_events_and_404_for_unknown_event(client):
+    payload = event_payload(990)
+    accepted = client.post("/v1/events", json=payload)
+    assert accepted.status_code == 202
+
+    detail = client.get("/v1/events/event-990/dependencies")
+    assert detail.status_code == 200
+    assert detail.json()["event"]["event_id"] == "event-990"
+    assert detail.json()["dependencies"] == []
+
+    missing = client.get(
+        "/v1/events/otlp-00000000000000000000000000000000-0000000000000000/dependencies"
+    )
+    assert missing.status_code == 404

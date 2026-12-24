@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -82,7 +83,7 @@ async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="API Steward",
     summary="A policy-governed API reliability engine",
-    version="0.4.0",
+    version="0.4.1",
     lifespan=app_lifespan,
     description=(
         "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
@@ -632,6 +633,42 @@ def list_events(
             limit=limit, service=service, until=datetime.now(timezone.utc)
         )
     ]
+
+
+@app.get("/v1/events/{event_id}/dependencies")
+def event_dependencies(event_id: str) -> dict[str, Any]:
+    """Return redacted CLIENT spans parented to one stored SERVER event."""
+    event = store.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    match = re.fullmatch(
+        r"otlp-([0-9a-f]{32})-([0-9a-f]{16})",
+        event_id,
+        re.IGNORECASE,
+    )
+    dependencies = (
+        store.dependencies_for_server_span(
+            trace_id=match.group(1).lower(),
+            span_id=match.group(2).lower(),
+            source_service=event["service"],
+            limit=100,
+        )
+        if match
+        else []
+    )
+    return {
+        "event": {
+            "event_id": event["event_id"],
+            "service": event["service"],
+            "route": event["route"],
+            "method": event["method"],
+            "status_code": int(event["status_code"]),
+            "latency_ms": float(event["latency_ms"]),
+            "observed_at": event["observed_at"],
+        },
+        "dependencies": dependencies,
+    }
 
 
 @app.get("/v1/config")

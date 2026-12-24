@@ -90,6 +90,10 @@ The OTLP parser processes HTTP CLIENT spans separately from HTTP SERVER request 
 
 Dependency records contain trace/span IDs, optional parent span ID, source service, logical dependency, dependency type, a bounded operation label, response/status outcome, latency and end time. They intentionally exclude server.address, network.peer.address, url.full, URL query, SQL text, headers, span events and span status messages.
 
-Aggregations are available through GET /v1/dependencies and GET /v1/services/{service}/dependencies, and are shown on the overview dashboard. These are sampled telemetry edges, not a complete distributed trace store or proof that a dependency caused an incident.
+Aggregations are available through GET /v1/dependencies and GET /v1/services/{service}/dependencies, and are shown on the overview dashboard. Request-level drill-down is available through GET /v1/events/{event_id}/dependencies: the event ID identifies the SERVER span, and child CLIENT spans are matched by trace ID, parent span ID and source service. The service profile lets an operator inspect recent requests and their redacted downstream calls. These are sampled telemetry edges, not a complete distributed trace store or proof that a dependency caused an incident.
 
 SQLite schema v2 adds dependency_spans and its source/target time indexes. Existing v1 databases are upgraded transactionally on startup; existing event, incident and action records are retained. Dependency evidence uses the same event-retention window.
+
+
+## Request-to-dependency correlation (v0.4.1)
+The request detail endpoint resolves an OTLP SERVER event ID into its trace ID and server span ID, then selects CLIENT spans with the same trace ID, matching parent_span_id and source service. This prevents unrelated CLIENT spans from being attributed to the request. The response contains only normalized request metadata and redacted child-call fields. Non-OTLP events return an empty dependency list; unknown event IDs return 404.

@@ -87,5 +87,13 @@ Still missing: user authentication and read-side authorization, token rotation t
 - Duplicate trace/span IDs are idempotent.
 - A route-cap failure rolls back server request rows and dependency rows in the same telemetry transaction.
 - The overview API returns the same safe dependency aggregates exposed by the dedicated endpoints.
+- Request-level dependency drill-down matches CLIENT spans by trace ID, parent span ID and source service; ordinary events return an empty dependency list and unknown events return 404.
 - Expired dependency spans are pruned by the event-retention job.
 - A schema-v1 database upgrades to schema v2 without deleting existing event, incident or action tables.
+
+
+## v0.4.1 request correlation regressions
+- CLIENT spans are returned only for their exact SERVER parent span in the same trace and source service.
+- The request detail endpoint does not expose raw span attributes or network identifiers.
+- Non-OTLP events return valid request details with an empty dependency list.
+- Unknown event IDs return 404.

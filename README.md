@@ -6,7 +6,7 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 
 **This is an engineering prototype, not a production self-healing system.** It does not execute infrastructure changes, deploy or roll back code, send notifications, or modify customer data.
 
-## What works in v0.4.0
+## What works in v0.4.1
 
 - FastAPI control plane with liveness and database-readiness endpoints.
 - SQLite persistence in WAL mode for normalized events, redacted dependency spans, incidents and dry-run records.
@@ -21,8 +21,8 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 - Five-minute rolling detection for 5xx error rate and p95 latency.
 - Incident open/update/resolve lifecycle with structured evidence.
 - Rolling 5xx-based availability SLO and error-budget calculations.
-- Route-level request summaries, dependency summaries at `/v1/dependencies` and `/v1/services/{service}/dependencies`, and Prometheus-compatible /metrics.
-- Responsive local dashboard for overview, services, route evidence, incidents, simulations and configuration.
+- Route-level request summaries, dependency aggregates at `/v1/dependencies` and `/v1/services/{service}/dependencies`, request-to-dependency drill-down at `/v1/events/{event_id}/dependencies`, and Prometheus-compatible /metrics.
+- Responsive local dashboard for overview, services, route evidence, request-level downstream-call drill-down, incidents, simulations and configuration.
 - A dry-run owner-notification action. No external side effect occurs.
 - Automated API, ingestion, configuration and demo-service tests.
 

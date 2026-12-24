@@ -50,7 +50,7 @@ Set the service identity and exporter endpoint:
 Launch the service through opentelemetry-instrument. The app sends standard OTLP to the Collector; the Collector translates it into JSON before forwarding it to API Steward. Keep http.route enabled so route templates, not customer-specific URLs, are used for grouping.
 
 ## 4. Verify ingestion
-Inspect GET /v1/overview, GET /v1/services/orders-api/routes, GET /v1/services/orders-api/slo and GET /v1/services/orders-api/dependencies. GET /v1/dependencies aggregates redacted outbound edges across services.
+Inspect GET /v1/overview, GET /v1/services/orders-api/routes, GET /v1/services/orders-api/slo and GET /v1/services/orders-api/dependencies. GET /v1/dependencies aggregates redacted outbound edges across services. To inspect downstream calls for a specific SERVER event, use GET /v1/events/{event_id}/dependencies with its returned OTLP event_id.
 
 The Prometheus-compatible /metrics endpoint exposes windowed gauges for requests, 5xx ratio, mean latency and active incidents.
 
@@ -58,7 +58,7 @@ The Prometheus-compatible /metrics endpoint exposes windowed gauges for requests
 - The receiver accepts traces only. OTLP metrics and logs are not ingested.
 - JSON encoding is required on the Collector-to-API-Steward hop; binary protobuf is not implemented.
 - HTTP SERVER spans with a usable status are converted to request events.
-- CLIENT spans are summarized as redacted dependency edges; full trace storage and exact parent-span-to-request drill-down are not implemented.
+- CLIENT spans are summarized as redacted dependency edges; request-level child-call correlation is available at GET /v1/events/{event_id}/dependencies. Full trace storage is not implemented.
 - The receiver enforces service-scoped bearer credentials and fixed one-minute per-service request/event quotas. It still has no user-facing tenant model, credential management UI, TLS termination or distributed rate-limit store. Keep it behind a trusted private network or TLS-terminating reverse proxy; do not expose it directly to the public internet. The fixed-window quota can permit a burst at a minute boundary and is a first self-hosted guardrail, not a distributed abuse-control system.
 
 
