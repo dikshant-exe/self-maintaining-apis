@@ -111,9 +111,9 @@ class Settings:
             raise ValueError(
                 "API_STEWARD_OPERATOR_ACCESS_TOKEN must contain at least 32 ASCII characters"
             )
-        if bool(self.bootstrap_admin_username) != bool(self.bootstrap_admin_password):
+        if self.bootstrap_admin_password and not self.bootstrap_admin_username:
             raise ValueError(
-                "API_STEWARD_BOOTSTRAP_ADMIN_USERNAME and API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD must be set together"
+                "API_STEWARD_BOOTSTRAP_ADMIN_USERNAME is required when a bootstrap password is set"
             )
         if self.bootstrap_admin_username and not re.fullmatch(
             r"[A-Za-z0-9_.-]{3,64}", self.bootstrap_admin_username
