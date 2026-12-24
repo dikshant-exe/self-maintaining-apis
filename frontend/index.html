@@ -69,11 +69,18 @@
       <div class="login-brand"><span class="brand-symbol"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 18h6l3-9 5 16 4-10h6"/></svg></span><span><strong>steward</strong><small>API RELIABILITY</small></span></div>
       <div class="eyebrow">OPERATOR ACCESS</div>
       <h1 id="login-title">Your console is locked.</h1>
-      <p>Enter the operator access token configured for this API Steward instance. Service-ingestion credentials do not grant console access.</p>
+      <p>Sign in with your individual operator account. Service-ingestion credentials never grant console access.</p>
       <form id="login-form">
-        <label for="operator-access-token">Operator access token</label>
-        <input id="operator-access-token" name="access_token" type="password" minlength="32" maxlength="1024" autocomplete="current-password" spellcheck="false" required>
-        <button class="button button-primary" id="login-submit" type="submit">Unlock console</button>
+        <label for="operator-username">Username</label>
+        <input id="operator-username" name="username" type="text" minlength="3" maxlength="64" autocomplete="username" spellcheck="false" required>
+        <label for="operator-password">Password</label>
+        <input id="operator-password" name="password" type="password" minlength="12" maxlength="1024" autocomplete="current-password" required>
+        <details class="legacy-login">
+          <summary>Use temporary shared-token login</summary>
+          <label for="operator-access-token">Legacy operator access token</label>
+          <input id="operator-access-token" name="access_token" type="password" minlength="32" maxlength="1024" autocomplete="off" spellcheck="false">
+        </details>
+        <button class="button button-primary" id="login-submit" type="submit">Sign in</button>
         <p class="login-error" id="login-error" role="alert" hidden></p>
       </form>
       <div class="login-foot">Short-lived HttpOnly session · SameSite cookie · CSRF protected</div>
