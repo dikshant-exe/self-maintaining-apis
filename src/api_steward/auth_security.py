@@ -20,7 +20,7 @@ def hash_password(password: str) -> str:
     )
     def encode(value: bytes) -> str:
         return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
-    return f"${_PASSWORD_SCHEME}${_PASSWORD_ITERATIONS}${encode(salt)}${encode(digest)}"
+    return f"{_PASSWORD_SCHEME}${_PASSWORD_ITERATIONS}${encode(salt)}${encode(digest)}"
 
 
 def verify_password(password: str, encoded_hash: str) -> bool:
