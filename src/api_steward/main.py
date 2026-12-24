@@ -256,7 +256,6 @@ def require_operator_session(request: Request) -> None:
             raise HTTPException(status_code=403, detail="A valid session-bound CSRF token is required")
 
 
-@app.post("/v1/auth/login")
 def require_admin_session(request: Request) -> None:
     """Restrict account administration to active administrators."""
     require_operator_session(request)
@@ -329,6 +328,7 @@ def update_operator_user(user_id: int, payload: OperatorUserUpdate) -> dict[str,
     return _public_operator_user(user)
 
 
+@app.post("/v1/auth/login")
 def operator_login(
     payload: OperatorLogin,
     request: Request,
