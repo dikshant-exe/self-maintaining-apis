@@ -180,6 +180,94 @@ class Store:
         with self.connect() as db:
             return int(db.execute("PRAGMA user_version").fetchone()[0])
 
+    def create_operator_user(
+        self,
+        username: str,
+        password_hash: str,
+        role: str,
+        now: datetime,
+    ) -> int:
+        """Create one operator identity; uniqueness is case-insensitive in SQLite."""
+        if role not in {"admin", "operator", "viewer"}:
+            raise ValueError("role must be admin, operator or viewer")
+        if not username or len(username) > 64 or len(password_hash) > 512:
+            raise ValueError("invalid operator account fields")
+        timestamp = now.astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            cursor = db.execute(
+                """INSERT INTO operator_users
+                   (username, password_hash, role, is_active, created_at, updated_at)
+                   VALUES (?, ?, ?, 1, ?, ?)""",
+                (username, password_hash, role, timestamp, timestamp),
+            )
+            return int(cursor.lastrowid)
+
+    def get_operator_user(self, username: str) -> sqlite3.Row | None:
+        with self.connect() as db:
+            return db.execute(
+                """SELECT id, username, password_hash, role, is_active, created_at, updated_at
+                   FROM operator_users WHERE username = ? COLLATE NOCASE""",
+                (username,),
+            ).fetchone()
+
+    def get_operator_user_by_id(self, user_id: int) -> sqlite3.Row | None:
+        with self.connect() as db:
+            return db.execute(
+                """SELECT id, username, password_hash, role, is_active, created_at, updated_at
+                   FROM operator_users WHERE id = ?""",
+                (user_id,),
+            ).fetchone()
+
+    def list_operator_users(self, limit: int = 200) -> list[sqlite3.Row]:
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        with self.connect() as db:
+            return list(
+                db.execute(
+                    """SELECT id, username, role, is_active, created_at, updated_at
+                       FROM operator_users ORDER BY id ASC LIMIT ?""",
+                    (limit,),
+                ).fetchall()
+            )
+
+    def update_operator_user(
+        self,
+        user_id: int,
+        *,
+        role: str | None = None,
+        is_active: bool | None = None,
+        password_hash: str | None = None,
+        now: datetime,
+    ) -> bool:
+        """Update only supplied account fields and report whether a row existed."""
+        if role is not None and role not in {"admin", "operator", "viewer"}:
+            raise ValueError("role must be admin, operator or viewer")
+        if password_hash is not None and len(password_hash) > 512:
+            raise ValueError("password hash is too long")
+        assignments: list[str] = []
+        values: list[Any] = []
+        if role is not None:
+            assignments.append("role = ?")
+            values.append(role)
+        if is_active is not None:
+            assignments.append("is_active = ?")
+            values.append(int(is_active))
+        if password_hash is not None:
+            assignments.append("password_hash = ?")
+            values.append(password_hash)
+        if not assignments:
+            return False
+        assignments.append("updated_at = ?")
+        values.append(now.astimezone(timezone.utc).isoformat())
+        values.append(user_id)
+        with self.connect() as db:
+            cursor = db.execute(
+                f"UPDATE operator_users SET {', '.join(assignments)} WHERE id = ?",
+                values,
+            )
+            return cursor.rowcount == 1
+
+
     @staticmethod
     def _event_values(event: RequestEvent) -> tuple[Any, ...]:
         return (
