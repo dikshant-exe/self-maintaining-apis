@@ -481,6 +481,17 @@ async function createOperatorUser(event) {
   }
 }
 
+async function refreshOperatorAccountContext() {
+  const session = await apiRequest('/v1/auth/session')
+  if (!session.authenticated) {
+    showLoginScreen(true)
+    return false
+  }
+  state.operatorUser = session.user || null
+  state.operatorUsers = state.operatorUser?.role === 'admin' ? await api.users() : []
+  return true
+}
+
 async function saveOperatorUser(button) {
   const userId = Number(button.dataset.saveUser)
   const role = root.querySelector(`[data-role-for="${userId}"]`)?.value
@@ -489,7 +500,7 @@ async function saveOperatorUser(button) {
   button.disabled = true
   try {
     await api.updateUser(userId, { role, ...(password ? { password } : {}) })
-    state.operatorUsers = await api.users()
+    if (!await refreshOperatorAccountContext()) return
     showNotice('Operator account updated.')
     renderSettings()
   } catch (error) {
@@ -504,7 +515,7 @@ async function toggleOperatorUser(button) {
   button.disabled = true
   try {
     await api.updateUser(userId, { is_active: !currentlyActive })
-    state.operatorUsers = await api.users()
+    if (!await refreshOperatorAccountContext()) return
     showNotice('Operator account status updated.')
     renderSettings()
   } catch (error) {
