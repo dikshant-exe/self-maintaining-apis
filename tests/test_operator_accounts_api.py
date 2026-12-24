@@ -3,10 +3,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from api_steward.auth_security import hash_password
-from api_steward.main import store
-
-
 def test_account_login_creates_user_bound_session_and_reports_role(client):
+    from api_steward.main import store
+
     user_id = store.create_operator_user(
         "viewer.one",
         hash_password("correct-horse-battery-staple"),
@@ -46,6 +45,8 @@ def test_account_login_creates_user_bound_session_and_reports_role(client):
 
 
 def test_account_session_is_revoked_when_user_is_deactivated(client):
+    from api_steward.main import store
+
     user_id = store.create_operator_user(
         "temporary.operator",
         hash_password("correct-horse-battery-staple"),
