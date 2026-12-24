@@ -86,6 +86,13 @@ The parser retains bounded service/route/method/status/duration and span identit
 | GET /v1/services/{service}/routes | Route/method summaries |
 | GET /v1/services/{service}/slo | Observed 5xx-based SLO budget |
 | GET /v1/incidents | Incident records |
+| POST /v1/auth/login | Account or temporary legacy-token login |
+| GET /v1/auth/session | Current account identity and session state |
+| GET /v1/admin/users | Admin-only account listing |
+| POST /v1/admin/users | Admin-only account creation |
+| PATCH /v1/admin/users/{user_id} | Admin-only role, password and activation updates |
+| POST /v1/incidents/{incident_id}/actions/dry-run | Policy-evaluated, idempotent simulation; accepts `Idempotency-Key` |
+| GET /v1/actions | Policy simulation audit history |
 | GET /metrics | Prometheus text exposition |
 
 ## Product thesis
