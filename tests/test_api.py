@@ -175,6 +175,7 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
+    assert client.get("/v1/config").json()["database_schema_version"] == 1
     dashboard = client.get("/")
     assert dashboard.status_code == 200
     assert "API Steward" in dashboard.text
@@ -374,3 +375,158 @@ def test_otlp_parser_caps_processed_spans_and_reports_received_count():
     assert len(parsed.events) == 5000
     assert parsed.received_spans == 5001
     assert parsed.rejected_spans == 1
+
+
+def test_retention_cleanup_prunes_expired_data_without_deleting_open_or_referenced_incidents(tmp_path):
+    from datetime import timedelta
+
+    from api_steward.models import RequestEvent
+    from api_steward.store import Store
+
+    store = Store(str(tmp_path / "retention.sqlite3"))
+    now = datetime.now(timezone.utc)
+
+    old_event = RequestEvent(
+        event_id="old-event",
+        service="retention-api",
+        route="/v1/old",
+        method="GET",
+        status_code=200,
+        latency_ms=50,
+        observed_at=now - timedelta(days=10),
+    )
+    recent_event = RequestEvent(
+        event_id="recent-event",
+        service="retention-api",
+        route="/v1/recent",
+        method="GET",
+        status_code=200,
+        latency_ms=55,
+        observed_at=now - timedelta(days=1),
+    )
+    assert store.insert_events([old_event, recent_event]) == 2
+
+    def create_resolved_incident(service: str, kind: str) -> int:
+        opened_at = now - timedelta(days=180)
+        incident_id = store.open_or_update_incident(
+            service=service,
+            kind=kind,
+            severity="warning",
+            title=f"old {kind}",
+            details={"source": "retention-test"},
+            now=opened_at,
+            last_seen_at=opened_at,
+        )
+        store.resolve_incident(incident_id, now - timedelta(days=100))
+        return incident_id
+
+    old_unreferenced = create_resolved_incident("retention-api", "old_unreferenced")
+    old_with_expired_action = create_resolved_incident("retention-api", "old_action")
+    old_with_recent_action = create_resolved_incident("retention-api", "recent_action")
+
+    with store.connect() as db:
+        db.execute(
+            """INSERT INTO action_dry_runs
+               (incident_id, action_name, status, created_at)
+               VALUES (?, 'notify_owner', 'simulated', ?)""",
+            (old_with_expired_action, (now - timedelta(days=40)).isoformat()),
+        )
+    store.create_dry_run(old_with_recent_action, "notify_owner")
+
+    active_opened_at = now - timedelta(days=200)
+    active_incident = store.open_or_update_incident(
+        service="retention-api",
+        kind="still_open",
+        severity="critical",
+        title="still active",
+        details={"source": "retention-test"},
+        now=active_opened_at,
+        last_seen_at=active_opened_at,
+    )
+
+    counts = store.cleanup_retention(
+        now=now,
+        event_retention_days=7,
+        resolved_incident_retention_days=90,
+        dry_run_retention_days=30,
+    )
+
+    assert counts == {"events": 1, "actions": 1, "incidents": 2, "quota_buckets": 0}
+    assert [row["event_id"] for row in store.list_recent_events(limit=100, until=now)] == ["recent-event"]
+    assert store.get_incident(old_unreferenced) is None
+    assert store.get_incident(old_with_expired_action) is None
+    assert store.get_incident(old_with_recent_action) is not None
+    assert store.get_incident(active_incident)["status"] == "open"
+    assert len(store.list_dry_runs()) == 1
+
+
+def test_retention_cleanup_rejects_naive_clock(tmp_path):
+    from datetime import datetime
+
+    import pytest
+
+    from api_steward.store import Store
+
+    store = Store(str(tmp_path / "retention-naive.sqlite3"))
+    with pytest.raises(ValueError, match="timezone-aware"):
+        store.cleanup_retention(
+            now=datetime(2026, 12, 24, 12, 0, 0),
+            event_retention_days=30,
+            resolved_incident_retention_days=90,
+            dry_run_retention_days=180,
+        )
+
+
+def test_app_lifespan_runs_retention_cleanup_on_startup(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+
+    import api_steward.main as main_module
+    from api_steward.settings import Settings
+    from api_steward.store import Store
+
+    store = Store(str(tmp_path / "retention-lifespan.sqlite3"))
+    expired = datetime.now(timezone.utc) - timedelta(days=10)
+    with store.connect() as db:
+        db.execute(
+            """INSERT INTO events
+               (event_id, service, route, method, status_code, latency_ms, observed_at)
+               VALUES ('expired-startup-event', 'startup-api', '/old', 'GET', 200, 10, ?)""",
+            (expired.isoformat(),),
+        )
+
+    config = Settings(
+        database_path=str(tmp_path / "retention-lifespan.sqlite3"),
+        ingest_auth_required=True,
+        service_ingest_tokens={"startup-api": "startup-test-token-0123456789abcdef-012345"},
+        event_retention_days=7,
+        resolved_incident_retention_days=90,
+        dry_run_retention_days=180,
+        retention_cleanup_interval_seconds=3600,
+    )
+    monkeypatch.setattr(main_module, "store", store)
+    monkeypatch.setattr(main_module, "settings", config)
+
+    with TestClient(main_module.app):
+        assert store.list_recent_events(limit=10) == []
+
+
+
+def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_path):
+    import sqlite3
+
+    import pytest
+
+    from api_steward.store import Store
+
+    database_path = str(tmp_path / "schema-version.sqlite3")
+    store = Store(database_path)
+    with store.connect() as db:
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 1
+
+    with sqlite3.connect(database_path) as db:
+        db.execute("PRAGMA user_version = 99")
+
+    with pytest.raises(RuntimeError, match="newer than this application supports"):
+        Store(database_path)

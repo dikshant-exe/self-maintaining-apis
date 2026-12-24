@@ -59,6 +59,14 @@ class Settings:
     service_ingest_tokens: dict[str, str] = field(default_factory=_load_service_ingest_tokens)
     max_ingest_requests_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE", "120"))
     max_ingest_events_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE", "6000"))
+    event_retention_days: int = int(os.getenv("API_STEWARD_EVENT_RETENTION_DAYS", "30"))
+    resolved_incident_retention_days: int = int(
+        os.getenv("API_STEWARD_RESOLVED_INCIDENT_RETENTION_DAYS", "90")
+    )
+    dry_run_retention_days: int = int(os.getenv("API_STEWARD_DRY_RUN_RETENTION_DAYS", "180"))
+    retention_cleanup_interval_seconds: int = int(
+        os.getenv("API_STEWARD_RETENTION_CLEANUP_INTERVAL_SECONDS", "3600")
+    )
 
     def __post_init__(self) -> None:
         if self.detection_window_seconds < 1:
@@ -79,6 +87,16 @@ class Settings:
             raise ValueError("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE must be between 1 and 100000")
         if not 1 <= self.max_ingest_events_per_minute <= 1_000_000:
             raise ValueError("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE must be between 1 and 1000000")
+        if not 1 <= self.event_retention_days <= 3650:
+            raise ValueError("API_STEWARD_EVENT_RETENTION_DAYS must be between 1 and 3650")
+        if self.event_retention_days < self.slo_window_days:
+            raise ValueError("API_STEWARD_EVENT_RETENTION_DAYS must be at least SLO_WINDOW_DAYS")
+        if not 1 <= self.resolved_incident_retention_days <= 3650:
+            raise ValueError("API_STEWARD_RESOLVED_INCIDENT_RETENTION_DAYS must be between 1 and 3650")
+        if not 1 <= self.dry_run_retention_days <= 3650:
+            raise ValueError("API_STEWARD_DRY_RUN_RETENTION_DAYS must be between 1 and 3650")
+        if not 60 <= self.retention_cleanup_interval_seconds <= 86400:
+            raise ValueError("API_STEWARD_RETENTION_CLEANUP_INTERVAL_SECONDS must be between 60 and 86400")
         for service, token in self.service_ingest_tokens.items():
             if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", service):
                 raise ValueError("ingest token service names must be valid service identifiers")

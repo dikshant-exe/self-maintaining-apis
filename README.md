@@ -6,13 +6,15 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 
 **This is an engineering prototype, not a production self-healing system.** It does not execute infrastructure changes, deploy or roll back code, send notifications, or modify customer data.
 
-## What works in v0.2.0
+## What works in v0.3.0
 
 - FastAPI control plane with liveness and database-readiness endpoints.
 - SQLite persistence in WAL mode for normalized events, incidents and dry-run records.
 - Single-event and single-service batched event ingestion with idempotency.
 - Service-scoped bearer credentials with constant-time token comparisons.
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
+- Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
+- SQLite schema-version guard using `PRAGMA user_version`.
 - OTLP/HTTP JSON ingestion for HTTP SERVER spans through an OpenTelemetry Collector.
 - Whitelisted telemetry mapping: service identity, route template, HTTP method, response status, span duration and end time.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
@@ -34,6 +36,12 @@ Requires Python 3.11 or newer.
 5. Open http://127.0.0.1:8000/ and the API reference at http://127.0.0.1:8000/docs.
 
 For local unit tests, the test client uses isolated service credentials. To intentionally run an unauthenticated local-only server, set `API_STEWARD_INGEST_AUTH_REQUIRED=false`; never use that setting on a network-exposed instance.
+
+### Data retention
+
+By default, the control plane retains request events for 30 days, resolved incidents for 90 days, and dry-run action records for 180 days. It runs a cleanup pass on startup and then every hour. Open incidents are never removed. A resolved incident is retained while a non-expired action record still references it. Retention periods and the cleanup interval are configurable with the `API_STEWARD_*_RETENTION_*` variables in `.env.example`.
+
+Cleanup is transactional in SQLite. It is a single-node local-storage policy, not a legal/compliance retention guarantee or a substitute for backups. If you change retention values, restart the application to apply the new schedule.
 
 Run tests with: python -m pytest
 

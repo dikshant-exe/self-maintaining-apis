@@ -60,11 +60,12 @@ Deliverables: safe simulator first, then one restricted adapter.
 Deliverables: a simple interface that makes system state and action risk obvious.
 
 ## Immediate next tasks
-1. Add stronger per-service onboarding, token rotation UI/CLI and route-cardinality controls; the initial bearer authentication and minute quota are now implemented.
+1. Add credential rotation tooling, onboarding UX and route-cardinality caps; initial bearer authentication and minute quotas are implemented.
+2. Add user authentication and read-side authorization before any network-exposed deployment.
 2. Validate the authored Compose stack on a Docker-capable host and automate a smoke test in CI.
 3. Add trace/dependency correlation without persisting sensitive span attributes.
 4. Create a typed policy simulator with preconditions, approval expiry, idempotency, durable audit and verification windows.
-5. Add retention and migrations before positioning SQLite as a long-lived deployment store.
+5. Add a full versioned migration runner and PostgreSQL evaluation before positioning SQLite as a multi-user or long-lived hosted store; the current SQLite schema records version 1 and rejects newer unknown versions.
 6. Validate the problem with real API operators before expanding the feature surface.
 
 ## Definition of done

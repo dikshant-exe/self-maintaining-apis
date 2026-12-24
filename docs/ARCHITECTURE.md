@@ -15,7 +15,8 @@ Customer APIs and services
 The current code is deliberately smaller:
 - FastAPI receives normalized request events at POST /v1/events and /v1/events/batch.
 - Pydantic rejects unknown fields; request/response bodies and credentials are not accepted.
-- SQLite persists events and incident records.
+- SQLite persists events, incidents, dry-run actions, ingestion quotas and a schema version.
+- Startup and periodic retention cleanup prune old events, expired dry-run records and eligible resolved incidents.
 - OTLP/HTTP JSON trace intake maps HTTP SERVER spans to normalized request events.
 - A deterministic detector evaluates the latest five-minute window.
 - Service status is healthy, degraded or insufficient_data.
@@ -47,6 +48,8 @@ The current code is deliberately smaller:
 - events: event ID, service, route template, method, status code, latency and timestamp.
 - incidents: service, signal type, severity, status, evidence and lifecycle timestamps.
 - action_dry_runs: incident, action name, simulation status and timestamp.
+- ingest_usage: per-service fixed-minute request and event quota counters.
+- SQLite `PRAGMA user_version`: current schema version (1); initialization rejects a database created by a newer unsupported schema.
 
 Future entities may include users, service registrations, API contracts, SLOs, deployments, traces, runbooks, policies, approvals, action attempts and audit events.
 
@@ -77,4 +80,4 @@ The receiver returns OTLP-compatible ExportTraceServiceResponse JSON. It accepts
 The dashboard is served as static HTML/CSS/JavaScript from FastAPI. It polls read-only endpoints every 30 seconds, pauses when the document is hidden, escapes telemetry-derived strings and labels detector and SLO windows separately.
 
 ## Current trust assumptions
-The prototype assumes one trusted local operator. It has no user authentication, tenant boundaries, role model or scoped ingest credentials. Keep the API and Collector on a trusted local network. This is a prototype boundary, not a public-deployment recommendation.
+The prototype assumes one trusted local operator. Service-scoped bearer credentials protect ingestion writes only. Read/dashboard endpoints still have no user authentication, tenant boundaries or role model. Keep the API and Collector on localhost or a trusted private network. The default retention worker is single-node SQLite housekeeping, not a compliance archive or distributed lifecycle service.

@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: authenticated ingestion, per-service rate/cardinality quotas, retention, migrations, large-volume/soak tests, Collector retry/backpressure validation, trace dependency correlation and any live action adapter. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.
+Still missing: user authentication and read-side authorization, token rotation tooling, route-cardinality caps, a full versioned migration runner, large-volume/soak tests, Collector retry/backpressure validation, trace dependency correlation and any live action adapter. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.
 
 
 ## v0.3 ingestion security regressions
@@ -63,3 +63,15 @@ Still missing: authenticated ingestion, per-service rate/cardinality quotas, ret
 - Mixed-service batches and OTLP exports are rejected.
 - Event and request quotas return 429 with Retry-After and no partial event insertion.
 - OTLP parser stops constructing normalized events after its 5,000-span cap while reporting the received span total for quota accounting.
+
+
+## v0.3 retention regressions
+- Expired event rows are removed at the configured age; recent events remain.
+- Old dry-run action records are pruned before resolved incidents.
+- Open incidents are never deleted by retention.
+- A resolved incident remains while a retained action record references it.
+- A naive cleanup clock is rejected.
+- The FastAPI lifespan runs one cleanup pass at startup and cancels its periodic task on shutdown.
+
+- SQLite initialization records schema version 1 and refuses a database with an unknown future version.
+- Retention settings cannot be shorter than the configured SLO evidence window.

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
+import logging
 import os
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -30,11 +34,55 @@ from api_steward.store import Store
 settings.ensure_data_directory()
 store = Store(settings.database_path)
 detector = Detector(store, settings)
+logger = logging.getLogger("api_steward.retention")
+
+
+async def _run_retention_cleanup() -> dict[str, int | str]:
+    return await asyncio.to_thread(
+        store.cleanup_retention,
+        now=datetime.now(timezone.utc),
+        event_retention_days=settings.event_retention_days,
+        resolved_incident_retention_days=settings.resolved_incident_retention_days,
+        dry_run_retention_days=settings.dry_run_retention_days,
+    )
+
+
+async def _retention_loop() -> None:
+    while True:
+        await asyncio.sleep(settings.retention_cleanup_interval_seconds)
+        try:
+            counts = await _run_retention_cleanup()
+            if any(value for value in counts.values()):
+                logger.info("Retention cleanup removed expired records: %s", counts)
+        except Exception:
+            logger.exception("Retention cleanup failed; the next scheduled attempt will retry")
+
+
+@asynccontextmanager
+async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
+    try:
+        counts = await _run_retention_cleanup()
+        if any(value for value in counts.values()):
+            logger.info("Startup retention cleanup removed expired records: %s", counts)
+    except Exception:
+        logger.exception("Startup retention cleanup failed; background cleanup will retry")
+
+    cleanup_task = asyncio.create_task(_retention_loop(), name="api-steward-retention")
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+
 
 app = FastAPI(
     title="API Steward",
     summary="A policy-governed API reliability engine",
-    version="0.2.0",
+    version="0.3.0",
+    lifespan=app_lifespan,
     description=(
         "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
         "SLO burn calculations, incident evidence and simulated actions. "
@@ -526,6 +574,11 @@ def read_configuration() -> dict[str, Any]:
         "configured_service_credentials": len(settings.service_ingest_tokens),
         "max_ingest_requests_per_minute": settings.max_ingest_requests_per_minute,
         "max_ingest_events_per_minute": settings.max_ingest_events_per_minute,
+        "event_retention_days": settings.event_retention_days,
+        "resolved_incident_retention_days": settings.resolved_incident_retention_days,
+        "dry_run_retention_days": settings.dry_run_retention_days,
+        "retention_cleanup_interval_seconds": settings.retention_cleanup_interval_seconds,
+        "database_schema_version": store.schema_version(),
         "live_actions_enabled": False,
     }
 

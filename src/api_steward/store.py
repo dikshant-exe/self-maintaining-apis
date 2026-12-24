@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,11 @@ class Store:
 
     def initialize(self) -> None:
         with self.connect() as db:
+            current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
+            if current_schema > 1:
+                raise RuntimeError(
+                    f"Database schema version {current_schema} is newer than this application supports"
+                )
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(
                 """
@@ -82,6 +87,11 @@ class Store:
                     ON ingest_usage(minute_bucket);
                 """
             )
+            db.execute("PRAGMA user_version = 1")
+
+    def schema_version(self) -> int:
+        with self.connect() as db:
+            return int(db.execute("PRAGMA user_version").fetchone()[0])
 
     @staticmethod
     def _event_values(event: RequestEvent) -> tuple[Any, ...]:
@@ -174,6 +184,70 @@ class Store:
                     (minute_bucket - 24 * 60,),
                 )
             return True
+
+    def cleanup_retention(
+        self,
+        *,
+        now: datetime,
+        event_retention_days: int,
+        resolved_incident_retention_days: int,
+        dry_run_retention_days: int,
+    ) -> dict[str, int]:
+        """Prune expired telemetry and history in one transaction.
+
+        Open incidents are never deleted. A resolved incident remains while any
+        retained action record references it. Action records are pruned before
+        resolved incidents to preserve the foreign-key relationship.
+        """
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("retention cleanup time must be timezone-aware")
+        if min(
+            event_retention_days,
+            resolved_incident_retention_days,
+            dry_run_retention_days,
+        ) < 1:
+            raise ValueError("retention periods must be positive")
+
+        current = now.astimezone(timezone.utc)
+        event_cutoff = (current - timedelta(days=event_retention_days)).isoformat()
+        incident_cutoff = (
+            current - timedelta(days=resolved_incident_retention_days)
+        ).isoformat()
+        action_cutoff = (current - timedelta(days=dry_run_retention_days)).isoformat()
+        quota_cutoff = int(current.timestamp() // 60) - 24 * 60
+
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            deleted_events = db.execute(
+                "DELETE FROM events WHERE observed_at < ?",
+                (event_cutoff,),
+            ).rowcount
+            deleted_actions = db.execute(
+                "DELETE FROM action_dry_runs WHERE created_at < ?",
+                (action_cutoff,),
+            ).rowcount
+            deleted_incidents = db.execute(
+                """DELETE FROM incidents
+                   WHERE status = 'resolved'
+                     AND resolved_at IS NOT NULL
+                     AND resolved_at < ?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM action_dry_runs
+                         WHERE action_dry_runs.incident_id = incidents.id
+                     )""",
+                (incident_cutoff,),
+            ).rowcount
+            deleted_quota_buckets = db.execute(
+                "DELETE FROM ingest_usage WHERE minute_bucket < ?",
+                (quota_cutoff,),
+            ).rowcount
+
+        return {
+            "events": max(0, deleted_events),
+            "actions": max(0, deleted_actions),
+            "incidents": max(0, deleted_incidents),
+            "quota_buckets": max(0, deleted_quota_buckets),
+        }
 
     def get_incident(self, incident_id: int) -> sqlite3.Row | None:
         with self.connect() as db:
