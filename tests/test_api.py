@@ -450,7 +450,13 @@ def test_retention_cleanup_prunes_expired_data_without_deleting_open_or_referenc
                VALUES (?, 'notify_owner', 'simulated', ?)""",
             (old_with_expired_action, (now - timedelta(days=40)).isoformat()),
         )
-    store.create_dry_run(old_with_recent_action, "notify_owner")
+    with store.connect() as db:
+        db.execute(
+            """INSERT INTO action_dry_runs
+               (incident_id, action_name, status, created_at)
+               VALUES (?, 'notify_owner', 'simulated', ?)""",
+            (old_with_recent_action, (now - timedelta(days=10)).isoformat()),
+        )
 
     active_opened_at = now - timedelta(days=200)
     active_incident = store.open_or_update_incident(
