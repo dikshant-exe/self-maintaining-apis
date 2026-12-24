@@ -216,3 +216,54 @@ def test_dry_run_store_rejects_incident_resolved_before_insert(tmp_path):
             (),
             None,
         )
+
+
+def test_schema_v6_upgrade_adds_policy_audit_fields_and_preserves_dry_runs(tmp_path):
+    database_path = str(tmp_path / "v6-policy-upgrade.sqlite3")
+    store = Store(database_path)
+    now = datetime.now(timezone.utc)
+    incident_id = store.open_or_update_incident(
+        "checkout-api",
+        "5xx_rate",
+        "warning",
+        "Elevated 5xx rate",
+        {"sample_count": 10},
+        now,
+    )
+    with store.connect() as db:
+        db.execute(
+            """INSERT INTO action_dry_runs
+               (incident_id, action_name, status, created_at)
+               VALUES (?, 'notify_owner', 'simulated', ?)""",
+            (incident_id, now.isoformat()),
+        )
+
+    with sqlite3.connect(database_path) as db:
+        db.execute(
+            """CREATE TABLE action_dry_runs_v6 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                incident_id INTEGER NOT NULL,
+                action_name TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(incident_id) REFERENCES incidents(id)
+            )"""
+        )
+        db.execute(
+            """INSERT INTO action_dry_runs_v6
+               SELECT id, incident_id, action_name, status, created_at
+               FROM action_dry_runs"""
+        )
+        db.execute("DROP TABLE action_dry_runs")
+        db.execute("ALTER TABLE action_dry_runs_v6 RENAME TO action_dry_runs")
+        db.execute("PRAGMA user_version = 6")
+
+    upgraded = Store(database_path)
+    assert upgraded.schema_version() == 7
+    action = upgraded.list_dry_runs()[0]
+    assert action["action_name"] == "notify_owner"
+    assert action["policy_version"] == "policy-v1"
+    assert action["preconditions"] == []
+    assert action["postconditions"] == []
+    assert action["idempotency_key"] is None
+    assert action["requested_by_user_id"] is None
