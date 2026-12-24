@@ -72,6 +72,9 @@ Still missing: user authentication and read-side authorization, token rotation t
 - A resolved incident remains while a retained action record references it.
 - A naive cleanup clock is rejected.
 - The FastAPI lifespan runs one cleanup pass at startup and cancels its periodic task on shutdown.
+- New route templates beyond the per-service cap are rejected with HTTP 409 and no partial event insert.
+- HTTP method variants share a route slot; duplicate event IDs with a different route do not consume a slot.
+- Routes outside the event-retention window do not count against the active route cap.
 
 - SQLite initialization records schema version 1 and refuses a database with an unknown future version.
 - Retention settings cannot be shorter than the configured SLO evidence window.

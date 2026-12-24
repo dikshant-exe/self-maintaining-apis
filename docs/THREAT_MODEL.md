@@ -20,7 +20,7 @@
 | SSRF through user-supplied monitor URL | Access to internal metadata/private services | No arbitrary URL probing in prototype; future strict target registration, DNS/IP validation, redirect restrictions and egress policy |
 | Credential leakage in telemetry | Account compromise | Never accept/store credentials or auth headers; redact before persistence/export |
 | Malicious or malformed telemetry | Resource exhaustion or false incidents | Strict schema, payload limits, rate limits, event-size caps and per-service quotas |
-| High-cardinality route labels | Storage and memory exhaustion | Require route templates, cap label length/cardinality and aggregate unknown routes |
+| High-cardinality route labels | Storage and memory exhaustion | Require normalized route templates, enforce a per-service distinct-route cap (default 500) over the event-retention window and reject additions atomically; continue to add ingestion quotas and telemetry sampling |
 | Duplicate/replayed events | Incorrect SLI and repeated action | Idempotency keys, time-window checks and action locks |
 | Prompt injection in logs/error text | LLM follows hostile instructions | Treat telemetry as untrusted data; no direct tool execution; strict typed outputs |
 | Compromised integration token | Unauthorized infrastructure changes | Least privilege, scoped service accounts, rotation and adapter-specific permissions |

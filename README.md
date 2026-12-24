@@ -13,6 +13,7 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 - Single-event and single-service batched event ingestion with idempotency.
 - Service-scoped bearer credentials with constant-time token comparisons.
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
+- Per-service normalized route-template cardinality caps, evaluated within the event-retention window.
 - Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
 - SQLite schema-version guard using `PRAGMA user_version`.
 - OTLP/HTTP JSON ingestion for HTTP SERVER spans through an OpenTelemetry Collector.
@@ -39,7 +40,7 @@ For local unit tests, the test client uses isolated service credentials. To inte
 
 ### Data retention
 
-By default, the control plane retains request events for 30 days, resolved incidents for 90 days, and dry-run action records for 180 days. It runs a cleanup pass on startup and then every hour. Open incidents are never removed. A resolved incident is retained while a non-expired action record still references it. Retention periods and the cleanup interval are configurable with the `API_STEWARD_*_RETENTION_*` variables in `.env.example`.
+By default, the control plane retains request events for 30 days, resolved incidents for 90 days, and dry-run action records for 180 days. It runs a cleanup pass on startup and then every hour. Open incidents are never removed. A resolved incident is retained while a non-expired action record still references it. Retention periods and the cleanup interval are configurable with the `API_STEWARD_*_RETENTION_*` variables in `.env.example`. The route-template cap defaults to 500 distinct route paths per service and can be changed with `API_STEWARD_MAX_ROUTES_PER_SERVICE`. HTTP methods do not consume separate route slots. Route counts use the same event-retention window.
 
 Cleanup is transactional in SQLite. It is a single-node local-storage policy, not a legal/compliance retention guarantee or a substitute for backups. If you change retention values, restart the application to apply the new schedule.
 

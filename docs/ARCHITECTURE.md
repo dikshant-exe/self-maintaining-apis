@@ -17,6 +17,7 @@ The current code is deliberately smaller:
 - Pydantic rejects unknown fields; request/response bodies and credentials are not accepted.
 - SQLite persists events, incidents, dry-run actions, ingestion quotas and a schema version.
 - Startup and periodic retention cleanup prune old events, expired dry-run records and eligible resolved incidents.
+- Per-service route cardinality is bounded over the same event-retention window; event insertion and limit evaluation share a SQLite write transaction.
 - OTLP/HTTP JSON trace intake maps HTTP SERVER spans to normalized request events.
 - A deterministic detector evaluates the latest five-minute window.
 - Service status is healthy, degraded or insufficient_data.

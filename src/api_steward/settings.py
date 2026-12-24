@@ -59,6 +59,7 @@ class Settings:
     service_ingest_tokens: dict[str, str] = field(default_factory=_load_service_ingest_tokens)
     max_ingest_requests_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE", "120"))
     max_ingest_events_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE", "6000"))
+    max_routes_per_service: int = int(os.getenv("API_STEWARD_MAX_ROUTES_PER_SERVICE", "500"))
     event_retention_days: int = int(os.getenv("API_STEWARD_EVENT_RETENTION_DAYS", "30"))
     resolved_incident_retention_days: int = int(
         os.getenv("API_STEWARD_RESOLVED_INCIDENT_RETENTION_DAYS", "90")
@@ -87,6 +88,8 @@ class Settings:
             raise ValueError("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE must be between 1 and 100000")
         if not 1 <= self.max_ingest_events_per_minute <= 1_000_000:
             raise ValueError("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE must be between 1 and 1000000")
+        if not 1 <= self.max_routes_per_service <= 50_000:
+            raise ValueError("API_STEWARD_MAX_ROUTES_PER_SERVICE must be between 1 and 50000")
         if not 1 <= self.event_retention_days <= 3650:
             raise ValueError("API_STEWARD_EVENT_RETENTION_DAYS must be between 1 and 3650")
         if self.event_retention_days < self.slo_window_days:

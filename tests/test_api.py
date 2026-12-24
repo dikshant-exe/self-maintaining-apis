@@ -175,7 +175,9 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
-    assert client.get("/v1/config").json()["database_schema_version"] == 1
+    config = client.get("/v1/config").json()
+    assert config["database_schema_version"] == 1
+    assert config["max_routes_per_service"] == 500
     dashboard = client.get("/")
     assert dashboard.status_code == 200
     assert "API Steward" in dashboard.text
@@ -531,3 +533,120 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
 
     with pytest.raises(RuntimeError, match="newer than this application supports"):
         Store(database_path)
+
+
+
+def test_route_cardinality_cap_rejects_new_template_without_partial_insert(client, monkeypatch):
+    from dataclasses import replace
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, max_routes_per_service=1),
+    )
+    first = event_payload(830)
+    first["route"] = "/v1/items/{item_id}"
+    accepted = client.post("/v1/events", json=first)
+    assert accepted.status_code == 202
+
+    second = event_payload(831)
+    second["route"] = "/v1/users/{user_id}"
+    rejected = client.post("/v1/events", json=second)
+    assert rejected.status_code == 409
+    assert "normalized route templates" in rejected.json()["detail"]
+
+    stored = client.get("/v1/events?service=checkout-api&limit=100").json()
+    assert [item["event_id"] for item in stored] == ["event-830"]
+
+
+def test_route_cardinality_counts_templates_not_methods_or_duplicate_events(client, monkeypatch):
+    from dataclasses import replace
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, max_routes_per_service=1),
+    )
+    first = event_payload(840)
+    first["route"] = "/v1/items/{item_id}"
+    first["method"] = "GET"
+    assert client.post("/v1/events", json=first).status_code == 202
+
+    second = event_payload(841)
+    second["route"] = "/v1/items/{item_id}"
+    second["method"] = "POST"
+    assert client.post("/v1/events", json=second).status_code == 202
+
+    duplicate_with_different_route = {**first, "route": "/v1/unseen"}
+    duplicate = client.post("/v1/events", json=duplicate_with_different_route)
+    assert duplicate.status_code == 202
+    assert duplicate.json()["duplicate"] is True
+
+    third = event_payload(842)
+    third["route"] = "/v1/users/{user_id}"
+    assert client.post("/v1/events", json=third).status_code == 409
+
+
+def test_route_cardinality_uses_the_event_retention_window(client, monkeypatch):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, max_routes_per_service=1, event_retention_days=7, slo_window_days=7),
+    )
+    expired_route = event_payload(850)
+    expired_route["route"] = "/v1/old/{resource_id}"
+    expired_route["observed_at"] = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+    expired_response = client.post("/v1/events", json=expired_route)
+    assert expired_response.status_code == 422
+    assert "event-retention window" in expired_response.json()["detail"]
+
+    current_route = event_payload(851)
+    current_route["route"] = "/v1/current/{resource_id}"
+    assert client.post("/v1/events", json=current_route).status_code == 202
+
+
+
+def test_event_older_than_configured_retention_window_is_rejected(client, monkeypatch):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, event_retention_days=7, slo_window_days=7),
+    )
+    payload = event_payload(860)
+    payload["observed_at"] = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    response = client.post("/v1/events", json=payload)
+    assert response.status_code == 422
+    assert "event-retention window" in response.json()["detail"]
+
+
+
+def test_route_cardinality_rejects_whole_batch_without_partial_insert(client, monkeypatch):
+    from dataclasses import replace
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, max_routes_per_service=1),
+    )
+    first = event_payload(870)
+    first["route"] = "/v1/items/{item_id}"
+    assert client.post("/v1/events", json=first).status_code == 202
+
+    allowed_route = event_payload(871)
+    allowed_route["route"] = "/v1/items/{item_id}"
+    new_route = event_payload(872)
+    new_route["route"] = "/v1/orders/{order_id}"
+    response = client.post(
+        "/v1/events/batch",
+        json={"events": [allowed_route, new_route]},
+    )
+    assert response.status_code == 409
+
+    stored = client.get("/v1/events?service=checkout-api&limit=100").json()
+    assert [item["event_id"] for item in stored] == ["event-870"]

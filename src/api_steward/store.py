@@ -10,6 +10,10 @@ from typing import Any
 from api_steward.models import RequestEvent
 
 
+class RouteCardinalityExceeded(ValueError):
+    """Raised when a service attempts to introduce too many route templates."""
+
+
 class Store:
     """Small SQLite store for the single-node development and self-hosted prototype."""
 
@@ -108,11 +112,55 @@ class Store:
     def insert_event(self, event: RequestEvent) -> bool:
         return self.insert_events([event]) == 1
 
-    def insert_events(self, events: Iterable[RequestEvent]) -> int:
+    def insert_events(
+        self,
+        events: Iterable[RequestEvent],
+        *,
+        max_routes_per_service: int | None = None,
+        route_window_days: int = 30,
+    ) -> int:
         values = [self._event_values(event) for event in events]
         if not values:
             return 0
+        if max_routes_per_service is not None and max_routes_per_service < 1:
+            raise ValueError("max_routes_per_service must be positive")
+        if route_window_days < 1:
+            raise ValueError("route_window_days must be positive")
+
+        routes_by_service: dict[str, set[str]] = {}
+        for value in values:
+            routes_by_service.setdefault(value[1], set()).add(value[2])
+        route_cutoff = (
+            datetime.now(timezone.utc) - timedelta(days=route_window_days)
+        ).isoformat()
+
+        def matching_routes(
+            db: sqlite3.Connection,
+            service: str,
+            routes: set[str],
+        ) -> set[str]:
+            found: set[str] = set()
+            ordered_routes = sorted(routes)
+            # Stay below SQLite's common 999-parameter limit.
+            for offset in range(0, len(ordered_routes), 800):
+                chunk = ordered_routes[offset : offset + 800]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = db.execute(
+                    f"""SELECT DISTINCT route FROM events
+                        WHERE service = ? AND observed_at >= ?
+                          AND route IN ({placeholders})""",
+                    (service, route_cutoff, *chunk),
+                ).fetchall()
+                found.update(row["route"] for row in rows)
+            return found
+
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            known_routes: dict[str, set[str]] = {}
+            if max_routes_per_service is not None:
+                for service, routes in routes_by_service.items():
+                    known_routes[service] = matching_routes(db, service, routes)
+
             before = db.total_changes
             db.executemany(
                 """INSERT OR IGNORE INTO events
@@ -120,6 +168,27 @@ class Store:
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 values,
             )
+
+            if max_routes_per_service is not None:
+                for service, requested_routes in routes_by_service.items():
+                    current_requested_routes = matching_routes(db, service, requested_routes)
+                    newly_introduced = current_requested_routes - known_routes[service]
+                    if not newly_introduced:
+                        continue
+
+                    row = db.execute(
+                        """SELECT COUNT(DISTINCT route) AS total
+                           FROM events WHERE service = ? AND observed_at >= ?""",
+                        (service, route_cutoff),
+                    ).fetchone()
+                    route_count = int(row["total"] or 0)
+                    if route_count > max_routes_per_service:
+                        raise RouteCardinalityExceeded(
+                            f"Service {service!r} would exceed the limit of "
+                            f"{max_routes_per_service} normalized route templates "
+                            f"within the {route_window_days}-day retention window"
+                        )
+
             return db.total_changes - before
 
     def recent_events(

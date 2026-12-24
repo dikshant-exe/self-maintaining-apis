@@ -60,7 +60,7 @@ Deliverables: safe simulator first, then one restricted adapter.
 Deliverables: a simple interface that makes system state and action risk obvious.
 
 ## Immediate next tasks
-1. Add credential rotation tooling, onboarding UX and route-cardinality caps; initial bearer authentication and minute quotas are implemented.
+1. Add credential rotation tooling and onboarding UX; per-service bearer authentication, ingestion quotas and route-cardinality caps are implemented.
 2. Add user authentication and read-side authorization before any network-exposed deployment.
 2. Validate the authored Compose stack on a Docker-capable host and automate a smoke test in CI.
 3. Add trace/dependency correlation without persisting sensitive span attributes.

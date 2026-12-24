@@ -29,7 +29,7 @@ from api_steward.models import (
 )
 from api_steward.otlp import parse_otlp_traces
 from api_steward.settings import settings
-from api_steward.store import Store
+from api_steward.store import RouteCardinalityExceeded, Store
 
 settings.ensure_data_directory()
 store = Store(settings.database_path)
@@ -170,6 +170,24 @@ def _enforce_ingest_quota(service: str, event_cost: int) -> None:
         )
 
 
+def _insert_ingest_events(events: list[RequestEvent]) -> int:
+    """Persist validated events while enforcing age and route-cardinality policies."""
+    earliest_accepted = datetime.now(timezone.utc) - timedelta(days=settings.event_retention_days)
+    if any(event.observed_at < earliest_accepted for event in events):
+        raise HTTPException(
+            status_code=422,
+            detail="Event timestamp is older than the configured event-retention window",
+        )
+    try:
+        return store.insert_events(
+            events,
+            max_routes_per_service=settings.max_routes_per_service,
+            route_window_days=settings.event_retention_days,
+        )
+    except RouteCardinalityExceeded as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     """Liveness: process is responding. Does not imply the database is ready."""
@@ -202,7 +220,7 @@ def ingest_event(
     authenticated_service = _authenticated_service(authorization)
     _authorize_service(event.service, authenticated_service)
     _enforce_ingest_quota(event.service, event_cost=1)
-    inserted = store.insert_event(event)
+    inserted = _insert_ingest_events([event]) == 1
     evaluation = detector.evaluate(event.service, now=datetime.now(timezone.utc))
     return EventAccepted(
         accepted=True,
@@ -227,7 +245,7 @@ def ingest_event_batch(
     authenticated_service = _authenticated_service(authorization)
     _authorize_service(service, authenticated_service)
     _enforce_ingest_quota(service, event_cost=len(batch.events))
-    inserted = store.insert_events(batch.events)
+    inserted = _insert_ingest_events(batch.events)
     active_incidents = _evaluate_services(services)
     return EventBatchAccepted(
         accepted=inserted,
@@ -287,7 +305,7 @@ async def ingest_otlp_traces(
     if service is not None:
         _authorize_service(service, authenticated_service)
         _enforce_ingest_quota(service, event_cost=max(1, parsed.received_spans))
-    store.insert_events(parsed.events)
+    _insert_ingest_events(parsed.events)
     _evaluate_services({event.service for event in parsed.events})
     # Keep the response compatible with the OTLP ExportTraceServiceResponse schema.
     # Client spans are intentionally ignored, not rejected, because they are outside
@@ -574,6 +592,7 @@ def read_configuration() -> dict[str, Any]:
         "configured_service_credentials": len(settings.service_ingest_tokens),
         "max_ingest_requests_per_minute": settings.max_ingest_requests_per_minute,
         "max_ingest_events_per_minute": settings.max_ingest_events_per_minute,
+        "max_routes_per_service": settings.max_routes_per_service,
         "event_retention_days": settings.event_retention_days,
         "resolved_incident_retention_days": settings.resolved_incident_retention_days,
         "dry_run_retention_days": settings.dry_run_retention_days,
