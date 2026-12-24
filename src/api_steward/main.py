@@ -1055,7 +1055,9 @@ def read_configuration() -> dict[str, Any]:
         "max_otlp_body_bytes": settings.max_otlp_body_bytes,
         "ingest_authentication_required": settings.ingest_auth_required,
         "configured_service_credentials": len(settings.service_ingest_tokens),
-        "operator_authentication_configured": bool(settings.operator_access_token or store.list_operator_users(limit=1)),
+        "operator_authentication_configured": bool(
+            settings.operator_access_token or store.list_operator_users(limit=1)
+        ),
         "operator_session_ttl_seconds": settings.operator_session_ttl_seconds,
         "operator_login_max_failures": settings.operator_login_max_failures,
         "operator_login_window_seconds": settings.operator_login_window_seconds,
