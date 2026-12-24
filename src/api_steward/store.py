@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
@@ -909,12 +910,13 @@ class Store:
         self,
         incident_id: int,
         action_name: str,
-        idempotency_key: str,
-        policy_version: str,
-        preconditions: tuple[str, ...],
-        postconditions: tuple[str, ...],
-        requested_by_user_id: int | None,
+        idempotency_key: str | None = None,
+        policy_version: str = "policy-v1",
+        preconditions: tuple[str, ...] = (),
+        postconditions: tuple[str, ...] = (),
+        requested_by_user_id: int | None = None,
     ) -> tuple[int, bool]:
+        idempotency_key = idempotency_key or secrets.token_urlsafe(24)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
