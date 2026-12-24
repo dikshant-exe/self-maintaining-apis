@@ -105,3 +105,19 @@ def test_operator_login_window_rejects_out_of_range_values(value):
 def test_operator_cookie_secure_setting_can_be_enabled_explicitly():
     config = Settings(operator_cookie_secure=True)
     assert config.operator_cookie_secure is True
+
+
+def test_bootstrap_username_can_remain_after_removing_password():
+    config = Settings(
+        bootstrap_admin_username="first.admin",
+        bootstrap_admin_password="",
+    )
+    assert config.bootstrap_admin_username == "first.admin"
+    assert config.bootstrap_admin_password == ""
+
+
+def test_bootstrap_password_requires_a_valid_username_and_minimum_length():
+    with pytest.raises(ValueError, match="USERNAME is required"):
+        Settings(bootstrap_admin_username="", bootstrap_admin_password="long-enough-password")
+    with pytest.raises(ValueError, match="12-1024 characters"):
+        Settings(bootstrap_admin_username="first.admin", bootstrap_admin_password="short")
