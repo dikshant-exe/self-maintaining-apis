@@ -11,15 +11,16 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 - FastAPI control plane with liveness and database-readiness endpoints.
 - SQLite persistence in WAL mode for normalized events, redacted dependency spans, incidents and dry-run records.
 - Single-event and single-service batched event ingestion with idempotency.
-- Separate service-scoped ingestion credentials and operator-console authentication; service tokens cannot unlock reads or simulations.
+- Separate service-scoped ingestion credentials and per-user operator-console authentication; service tokens cannot unlock reads or simulations.
 - Persistent SQLite login throttling: eight failed operator logins per 15-minute window by default, followed by HTTP 429 / Retry-After; successful authentication clears the client bucket.
 - Login throttling persists only a keyed client-address fingerprint and counters, never a raw IP address.
-- Short-lived server-side operator sessions stored by SHA-256 session hash, delivered in HttpOnly, SameSite=Strict cookies.
-- Session-bound CSRF protection on state-changing operator actions; rotating the operator secret invalidates existing sessions immediately.
+- Short-lived server-side per-user sessions stored by SHA-256 session hash and bound to account IDs; sessions are delivered in HttpOnly, SameSite=Strict cookies.
+- PBKDF2-SHA256 password hashes with per-password salts, one-time first-admin bootstrap, viewer/operator/admin permissions, account management and deactivation/password-change session revocation.
+- Session-bound CSRF protection on state-changing operator actions; legacy shared-token login remains temporarily available for migration.
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
 - Per-service normalized route-template cardinality caps, evaluated within the event-retention window.
 - Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
-- Versioned SQLite schema upgrades from v1 to v4 using `PRAGMA user_version`, adding dependency-span storage, hashed operator sessions and bounded login-attempt state while preserving existing telemetry and incidents.
+- Versioned SQLite schema upgrades through v6 using `PRAGMA user_version`, adding dependency-span storage, hashed operator sessions, bounded login-attempt state, operator accounts and account-bound sessions while preserving existing telemetry and incidents.
 - OTLP/HTTP JSON ingestion for HTTP SERVER and CLIENT spans through an OpenTelemetry Collector.
 - Whitelisted server-span mapping for request events, plus redacted client-span dependency edges. Logical service or technology labels, bounded operation, error outcome and latency are retained; raw URLs, network hosts, SQL text, headers and span status messages are discarded.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
@@ -36,12 +37,12 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 Requires Python 3.11 or newer.
 
 1. Create and activate a virtual environment.
-2. Copy `.env.example` to `.env`. Set `API_STEWARD_OPERATOR_ACCESS_TOKEN` and each service-ingestion token to different cryptographically random secrets of at least 32 ASCII characters. Keep `.env` out of Git.
+2. Copy `.env.example` to `.env`. Set a unique `API_STEWARD_BOOTSTRAP_ADMIN_USERNAME` and `API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD` (12+ characters), plus each service-ingestion token to a different cryptographically random secret of at least 32 ASCII characters. Keep `.env` out of Git.
 3. Export the environment variables from `.env` in your shell, then run: `python -m pip install -e ".[dev]"`.
 4. Run: `uvicorn api_steward.main:app --reload --app-dir src`.
-5. Open http://127.0.0.1:8000/, then unlock the console with the operator token. The API reference is at http://127.0.0.1:8000/docs.
+5. Open http://127.0.0.1:8000/ and sign in with the bootstrapped username and password. The API reference is at http://127.0.0.1:8000/docs. Remove the bootstrap password from the runtime environment after the first successful startup; it will not reset or replace existing accounts.
 
-The operator token protects dashboard reads, metrics and control-plane actions. It is separate from service-ingestion tokens and cannot be disabled by setting `API_STEWARD_INGEST_AUTH_REQUIRED=false`. Sessions expire after eight hours by default. Operator login is limited by a hashed client-address bucket (eight failures in 15 minutes by default), configurable with `API_STEWARD_OPERATOR_LOGIN_MAX_FAILURES` and `API_STEWARD_OPERATOR_LOGIN_WINDOW_SECONDS`. The cookie is marked Secure when the application sees an HTTPS request. If TLS terminates at a reverse proxy and the app receives internal HTTP, set `API_STEWARD_COOKIE_SECURE=true`; do not trust arbitrary forwarded headers to decide cookie security. Leave it false for local plain-HTTP development. Apply login rate limiting at the reverse proxy before any shared deployment. Health and readiness probes remain public for orchestration. This is one shared operator identity, not multi-user RBAC or tenant isolation.
+Viewer accounts can read the console; operator and admin accounts can perform control-plane changes; only admins can create, update, enable and disable accounts. The first admin is created once when the database has no operator users and both bootstrap variables are configured. Existing databases are never reset by bootstrap. The legacy `API_STEWARD_OPERATOR_ACCESS_TOKEN` login is optional and remains only for compatibility. Sessions expire after eight hours by default. Operator login is limited by a hashed client-address bucket (eight failures in 15 minutes by default), configurable with `API_STEWARD_OPERATOR_LOGIN_MAX_FAILURES` and `API_STEWARD_OPERATOR_LOGIN_WINDOW_SECONDS`. The cookie is marked Secure when the application sees an HTTPS request. If TLS terminates at a reverse proxy and the app receives internal HTTP, set `API_STEWARD_COOKIE_SECURE=true`; do not trust arbitrary forwarded headers to decide cookie security. Leave it false for local plain-HTTP development. Apply login rate limiting at the reverse proxy before any shared deployment. Health and readiness probes remain public for orchestration. This is per-user RBAC, but not tenant isolation.
 
 ### Data retention
 
@@ -101,7 +102,7 @@ The current release implements the initial observation and deterministic detecti
 
 ## Safety and deployment limitations
 
-- Operator access currently uses one shared operator secret, not individual accounts, RBAC or tenant isolation. Keep the console and read APIs on localhost or a trusted private network; do not expose them to the public internet.
+- Individual operator accounts and viewer/operator/admin route permissions are implemented. Tenant isolation is not implemented; keep the console and read APIs on localhost or a trusted private network, not the public internet.
 - Service ingestion uses separate service-scoped bearer tokens, atomic per-service quotas and normalized route-cardinality caps. These are single-node SQLite controls, not distributed abuse protection.
 - Login attempts are throttled using keyed client-address fingerprints. Apply an additional trusted reverse-proxy rate limit before any shared deployment, and configure trusted proxy headers correctly behind TLS termination.
 - Health and readiness probes are public for orchestration. Operator reads and mutations require a session; state-changing requests also require session-bound CSRF protection.
@@ -109,7 +110,7 @@ The current release implements the initial observation and deterministic detecti
 - Request/response bodies, credentials, cookies, authorization headers, raw network hosts, SQL text and arbitrary span attributes are not accepted or persisted.
 - The SLO is a 5xx-based availability proxy, not a complete business-transaction availability SLI.
 - Configurable retention runs at startup and periodically. SQLite row deletion is not a backup, legal/compliance retention guarantee, or automatic full-file compaction.
-- Docker Compose runtime verification, load/soak testing, backup/restore testing and multi-user authorization remain outstanding.
+- Docker Compose runtime verification, load/soak testing and backup/restore testing remain outstanding.
 
 ## Repository map
 
