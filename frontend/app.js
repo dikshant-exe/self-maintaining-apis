@@ -21,6 +21,8 @@ const state = {
   lastUpdated: null,
   connectionError: '',
   notice: '',
+  operatorUser: null,
+  operatorUsers: [],
 }
 
 let authenticated = false
@@ -123,6 +125,9 @@ const api = {
   recommendation: (id) => apiRequest(`/v1/incidents/${id}/recommendation`),
   dryRun: (id) => apiRequest(`/v1/incidents/${id}/actions/dry-run`, { method: 'POST' }),
   seedDemo: () => apiRequest('/v1/demo/seed', { method: 'POST' }),
+  users: () => apiRequest('/v1/admin/users'),
+  createUser: (payload) => apiRequest('/v1/admin/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (id, payload) => apiRequest(`/v1/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
 }
 
 async function refresh({ quiet = false } = {}) {
@@ -137,6 +142,11 @@ async function refresh({ quiet = false } = {}) {
     state.overview = overview
     state.config = config
     state.incidents = incidents
+    if (state.operatorUser?.role === 'admin') {
+      try { state.operatorUsers = await api.users() } catch { state.operatorUsers = [] }
+    } else {
+      state.operatorUsers = []
+    }
     state.actions = actions
     state.lastUpdated = new Date().toISOString()
     state.connectionError = ''
@@ -448,7 +458,69 @@ function renderActions() {
     <section class="panel" style="margin-top:14px"><div class="panel-heading"><div><div class="panel-title">Execution policy boundaries</div><div class="panel-subtitle">Current capabilities and blocked operations</div></div></div><div class="policy-grid"><div class="policy-item"><span style="color:var(--mint)">✓</span><strong>Allowed now</strong><p>Read service health, inspect evidence and record a dry-run notification.</p></div><div class="policy-item"><span style="color:var(--red)">⊘</span><strong>Blocked by design</strong><p>Restart workloads, scale services, deploy code, alter traffic or mutate customer data.</p></div><div class="policy-item"><span style="color:var(--blue)">↗</span><strong>Before real actions</strong><p>Allowlist, least-privilege credentials, approval expiry, audit, rollback and verification.</p></div></div></section>`
 }
 
+async function createOperatorUser(event) {
+  event.preventDefault()
+  const form = event.currentTarget
+  const data = new FormData(form)
+  const button = form.querySelector('button[type="submit"]')
+  button.disabled = true
+  try {
+    await api.createUser({
+      username: String(data.get('username')).trim(),
+      password: String(data.get('password')),
+      role: String(data.get('role')),
+    })
+    form.reset()
+    state.operatorUsers = await api.users()
+    showNotice('Operator account created.')
+    renderSettings()
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : 'Could not create account.')
+  } finally {
+    button.disabled = false
+  }
+}
+
+async function saveOperatorUser(button) {
+  const userId = Number(button.dataset.saveUser)
+  const role = root.querySelector(`[data-role-for="${userId}"]`)?.value
+  const currentlyActive = button.dataset.active === 'true'
+  button.disabled = true
+  try {
+    await api.updateUser(userId, { role, is_active: !currentlyActive })
+    state.operatorUsers = await api.users()
+    showNotice('Operator account updated.')
+    renderSettings()
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : 'Could not update account.')
+    button.disabled = false
+  }
+}
+
 function renderSettings() {
+  const adminPanel = state.operatorUser?.role === 'admin' ? `
+    <section class="panel settings-panel admin-users-panel">
+      <div class="panel-kicker">ACCESS CONTROL</div><h2>Operator accounts</h2>
+      <p class="note-copy">Manage individual identities. Passwords are hashed before storage; role changes take effect on the next request.</p>
+      <form id="create-user-form" class="account-create-form">
+        <label>Username<input name="username" minlength="3" maxlength="64" pattern="[A-Za-z0-9_.-]+" required></label>
+        <label>Temporary password<input name="password" type="password" minlength="12" maxlength="1024" required></label>
+        <label>Role<select name="role"><option value="viewer">Viewer</option><option value="operator" selected>Operator</option><option value="admin">Admin</option></select></label>
+        <button class="button button-primary" type="submit">Create account</button>
+      </form>
+      <div class="account-list">
+        ${state.operatorUsers.map((user) => `
+          <div class="account-row">
+            <div><strong>${escapeHtml(user.username)}</strong><small>${user.is_active ? 'Active' : 'Disabled'} · Created ${escapeHtml(dateTime(user.created_at))}</small></div>
+            <select data-role-for="${user.id}" aria-label="Role for ${escapeHtml(user.username)}">
+              <option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Viewer</option>
+              <option value="operator" ${user.role === 'operator' ? 'selected' : ''}>Operator</option>
+              <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
+            </select>
+            <button class="button button-quiet" data-save-user="${user.id}" data-active="${user.is_active ? 'true' : 'false'}">${user.is_active ? 'Disable' : 'Enable'}</button>
+          </div>`).join('')}
+      </div>
+    </section>` : ''
   root.innerHTML = `${pageHeading('CONFIGURATION', 'A small control plane, intentionally.', 'Local development configuration and the integrations that shape the next milestones.')}
     <div class="settings-grid">
       <section class="panel settings-panel"><div class="panel-kicker">CONTROL PLANE</div><h2>Connection</h2><div class="setting-row"><div><strong>API endpoint</strong><small>Same-origin local FastAPI server</small></div><code>127.0.0.1:8000</code></div><div class="setting-row"><div><strong>Dashboard refresh</strong><small>Periodic read-only refresh</small></div><code>30 seconds</code></div><div class="setting-row"><div><strong>Last successful sync</strong><small>Dashboard response</small></div><code>${state.lastUpdated ? dateTime(state.lastUpdated) : 'Not connected'}</code></div><div class="setting-row"><div><strong>Persistence</strong><small>Single-node development store</small></div><code>SQLite · WAL</code></div><div class="setting-row"><div><strong>Readiness endpoint</strong><small>Database connection check</small></div><code>/ready</code></div><div class="setting-row"><div><strong>Operator session</strong><small>Shared secret · HttpOnly cookie · session-bound CSRF</small></div><code>${state.config?.operator_authentication_configured ? Math.round((state.config.operator_session_ttl_seconds || 0) / 3600) + 'h expiry' : 'Not configured'}</code></div><div class="setting-row"><div><strong>Login attempt limit</strong><small>Keyed client fingerprint · successful login resets counter</small></div><code>${state.config?.operator_login_max_failures ?? '—'} failures / ${state.config?.operator_login_window_seconds == null ? '—' : Math.round(state.config.operator_login_window_seconds / 60) + ' min'}</code></div><div class="setting-row"><div><strong>Login attempt limit</strong><small>Keyed client fingerprint · successful login resets counter</small></div><code>${state.config?.operator_login_max_failures ?? '—'} failures / ${state.config?.operator_login_window_seconds == null ? '—' : Math.round(state.config.operator_login_window_seconds / 60) + ' min'}</code></div></section>
@@ -456,8 +528,13 @@ function renderSettings() {
       <section class="panel settings-panel"><div class="panel-kicker">DATA LIFECYCLE</div><h2>Retention policy</h2><div class="setting-row"><div><strong>Request telemetry</strong><small>Time-series event history</small></div><code>${state.config?.event_retention_days ?? '—'} days</code></div><div class="setting-row"><div><strong>Resolved incidents</strong><small>Open incidents are always retained</small></div><code>${state.config?.resolved_incident_retention_days ?? '—'} days</code></div><div class="setting-row"><div><strong>Simulation records</strong><small>Dry-run action history</small></div><code>${state.config?.dry_run_retention_days ?? '—'} days</code></div><div class="setting-row"><div><strong>Cleanup interval</strong><small>Runs on startup and periodically</small></div><code>${state.config?.retention_cleanup_interval_seconds == null ? '—' : Math.round(state.config.retention_cleanup_interval_seconds / 60) + ' min'}</code></div><div class="setting-row"><div><strong>Storage schema</strong><small>SQLite user_version</small></div><code>v${state.config?.database_schema_version ?? '—'}</code></div><div class="setting-row"><div><strong>Route templates per service</strong><small>Distinct paths inside the event-retention window</small></div><code>${state.config?.max_routes_per_service ?? '—'}</code></div></section>
       <section class="panel settings-panel"><div class="panel-kicker">TELEMETRY</div><h2>Open standards</h2><div class="integration-row"><span class="integration-mark">OT</span><div><strong>OpenTelemetry traces</strong><small>OTLP/HTTP JSON SERVER and CLIENT span ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">API</span><div><strong>Normalized event API</strong><small>Single and batched event ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">P</span><div><strong>Prometheus scrape endpoint</strong><small>Windowed service gauges at /metrics</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">OAS</span><div><strong>OpenAPI contract inventory</strong><small>Spec import and schema drift checks</small></div><span class="planned-tag">Planned</span></div></section>
       <section class="panel settings-panel"><div class="panel-kicker">LOCAL DEMO</div><h2>Controlled traffic generator</h2><p class="note-copy">Generate sample request events for four local services: a payment API with elevated 5xx responses, a catalog API with high latency, and two healthy APIs. The generator writes only to this development database.</p><button class="button button-primary" id="seed-settings" ${state.seeding ? 'disabled' : ''}>＋  ${state.seeding ? 'Generating…' : 'Generate demo telemetry'}</button><div class="setting-row" style="margin-top:14px"><div><strong>External notifications</strong><small>Not configured</small></div><span class="setting-badge disabled">Disabled</span></div><div class="setting-row"><div><strong>Live remediation</strong><small>No execution adapter available</small></div><span class="setting-badge disabled">Disabled</span></div></section>
-    </div><div class="footer-note">The console requires one shared operator secret, but does not yet provide per-user identity, role-based access or tenant isolation. Keep it local or behind a trusted private network and a TLS-terminating reverse proxy.</div>`
+      ${adminPanel}
+    </div><div class="footer-note">Individual accounts now support viewer, operator and administrator permissions. Legacy shared-token login remains temporarily available for compatibility; tenant isolation is not implemented. Keep the console on localhost or a trusted private network.</div>`
   $('#seed-settings').addEventListener('click', () => void seedDemo())
+  $('#create-user-form')?.addEventListener('submit', (event) => void createOperatorUser(event))
+  root.querySelectorAll('[data-save-user]').forEach((button) => {
+    button.addEventListener('click', () => void saveOperatorUser(button))
+  })
 }
 
 async function seedDemo() {
@@ -502,7 +579,11 @@ function render() {
 
 function showLoginScreen(visible) {
   authenticated = !visible
-  if (visible) operatorCsrfToken = ''
+  if (visible) {
+    operatorCsrfToken = ''
+    state.operatorUser = null
+    state.operatorUsers = []
+  }
   $('#login-screen').hidden = !visible
   $('#logout-button').hidden = visible
   $('#page-content').setAttribute('aria-hidden', visible ? 'true' : 'false')
@@ -531,6 +612,8 @@ $('#login-form').addEventListener('submit', async (event) => {
       body: JSON.stringify(credentials),
     })
     operatorCsrfToken = loginResult.csrf_token || ''
+    const sessionInfo = await apiRequest('/v1/auth/session')
+    state.operatorUser = sessionInfo.user || null
     $('#operator-access-token').value = ''
     $('#operator-password').value = ''
     showLoginScreen(false)
@@ -558,6 +641,7 @@ async function boot() {
   try {
     const session = await apiRequest('/v1/auth/session')
     operatorCsrfToken = session.csrf_token || ''
+    state.operatorUser = session.user || null
     showLoginScreen(!session.authenticated)
     if (session.authenticated) await refresh()
   } catch (error) {
