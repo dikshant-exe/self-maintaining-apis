@@ -54,7 +54,7 @@ Run tests with: python -m pytest
 
 ## Local telemetry demo
 
-The Compose stack includes the control plane, a pinned OpenTelemetry Collector and an auto-instrumented FastAPI demo service. Before starting, copy `.env.example` to `.env` and set `API_STEWARD_BOOTSTRAP_ADMIN_USERNAME` plus a unique `API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD` of at least 12 characters; Compose requires the password and creates the first administrator only when the database is empty.
+The Compose stack includes the control plane, a pinned OpenTelemetry Collector and an auto-instrumented FastAPI demo service. Before starting, copy `.env.example` to `.env` and set `API_STEWARD_BOOTSTRAP_ADMIN_USERNAME` plus a unique `API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD` of at least 12 characters; Compose uses it to create the first administrator only when the database is empty; after that first successful startup, remove the password from `.env` (Compose accepts it blank on later starts).
 
 1. Run: docker compose up --build
 2. In another terminal, run: python scripts/drive_demo_api.py
