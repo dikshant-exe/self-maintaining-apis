@@ -22,7 +22,7 @@ Status: core implemented through v0.7.0; per-service SLO overrides and burn-rate
 - [x] Route-level request breakdown and structured incident evidence.
 - [ ] Per-service SLO configuration and multi-window burn-rate alerts.
 - [x] Configurable event, dependency-span, resolved-incident and dry-run retention with startup and periodic cleanup.
-- [x] Versioned SQLite migrations through schema v6, including dependency evidence, login throttling, operator accounts and account-bound sessions.
+- [x] Versioned SQLite migrations through schema v7, including dependency evidence, login throttling, operator accounts and account-bound sessions.
 Exit: reproducible detection with complete evidence and tests.
 
 ## M2 — Real telemetry integration
@@ -48,10 +48,12 @@ Status: local operator dashboard implemented; onboarding and contract workflows 
 Exit: a new user can install, onboard one API and understand a simulated incident.
 
 ## M4 — Safe remediation simulator
-- [ ] Typed action schema and deterministic policy evaluation.
-- [ ] Dry-run plans with preconditions and expected postconditions.
+Status: first simulation-only policy slice implemented; approval and verification workflow remains open.
+- [x] Typed action policy with an explicit allowlist and simulation-only decision.
+- [x] Dry-run plans persist explicit preconditions, expected postconditions and policy version.
 - [ ] Human approval workflow and expiring approvals.
-- [ ] Action idempotency, timeout, concurrency lock and rate limit.
+- [x] Idempotency keys, duplicate detection, conflict rejection and durable audit attribution.
+- [ ] Timeout, concurrency lock and action rate limit.
 - [ ] Abort switch and durable audit history.
 - [ ] Failure injection for timeout, partial success and control-plane outage.
 - [ ] Verification window and explicit "not fixed" outcome.
