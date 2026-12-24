@@ -507,7 +507,7 @@ function showLoginScreen(visible) {
   $('#logout-button').hidden = visible
   $('#page-content').setAttribute('aria-hidden', visible ? 'true' : 'false')
   if (visible) {
-    window.setTimeout(() => $('#operator-access-token')?.focus(), 0)
+    window.setTimeout(() => $('#operator-username')?.focus(), 0)
   }
 }
 
@@ -519,12 +519,20 @@ $('#login-form').addEventListener('submit', async (event) => {
   button.textContent = 'Verifying…'
   error.hidden = true
   try {
+    const legacyToken = $('#operator-access-token').value.trim()
+    const credentials = legacyToken
+      ? { access_token: legacyToken }
+      : {
+          username: $('#operator-username').value.trim(),
+          password: $('#operator-password').value,
+        }
     const loginResult = await apiRequest('/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ access_token: $('#operator-access-token').value }),
+      body: JSON.stringify(credentials),
     })
     operatorCsrfToken = loginResult.csrf_token || ''
     $('#operator-access-token').value = ''
+    $('#operator-password').value = ''
     showLoginScreen(false)
     await refresh()
   } catch (loginError) {
@@ -532,7 +540,7 @@ $('#login-form').addEventListener('submit', async (event) => {
     error.hidden = false
   } finally {
     button.disabled = false
-    button.textContent = 'Unlock console'
+    button.textContent = 'Sign in'
   }
 })
 
