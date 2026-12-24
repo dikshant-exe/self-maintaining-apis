@@ -8,7 +8,7 @@ import pytest
 from api_steward.store import Store
 
 
-def test_operator_account_migration_creates_schema_version_five(tmp_path):
+def test_operator_account_migration_creates_schema_version_six(tmp_path):
     store = Store(str(tmp_path / "accounts.sqlite3"))
 
     assert store.schema_version() == 5
