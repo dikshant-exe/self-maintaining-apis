@@ -67,9 +67,9 @@ For an isolated deterministic trace batch, start the API and run: python scripts
 
 ## Telemetry model
 
-The recommended path is an instrumented service -> OpenTelemetry SDK -> Collector -> API Steward. Configure the Collector exporter with JSON encoding; this first receiver does not accept binary protobuf. Only server spans with a usable HTTP status are mapped into request events. Client spans are ignored to prevent double counting.
+The recommended path is an instrumented service -> OpenTelemetry SDK -> Collector -> API Steward. Configure the Collector exporter with JSON encoding; this first receiver does not accept binary protobuf. HTTP SERVER spans with a usable status are mapped into request events. HTTP CLIENT spans are stored separately as redacted dependency evidence and never increase inbound request volume.
 
-The parser retains only service name, normalized route template, method, status, duration and span identity/end time. It discards request and response bodies, headers, query strings, exception messages, span events and arbitrary attributes.
+The parser retains bounded service/route/method/status/duration and span identity fields. Dependency evidence keeps logical target/type and bounded operation labels, error outcome and latency. It discards raw URLs, network hosts, SQL text, headers, query strings, request/response bodies, exception messages, span events and arbitrary attributes.
 
 ## Useful endpoints
 
@@ -101,13 +101,15 @@ The current release implements the initial observation and deterministic detecti
 
 ## Safety and deployment limitations
 
-- There is no authentication or tenant isolation. Keep the prototype on localhost or a trusted private network. Do not expose it to the public internet.
-- The OTLP receiver has a request-body size limit but no user authentication or per-tenant quotas.
-- The control plane does not probe arbitrary URLs or execute commands.
-- Request/response bodies, credentials, cookies, authorization headers and arbitrary span attributes are not accepted or persisted.
+- Operator access currently uses one shared operator secret, not individual accounts, RBAC or tenant isolation. Keep the console and read APIs on localhost or a trusted private network; do not expose them to the public internet.
+- Service ingestion uses separate service-scoped bearer tokens, atomic per-service quotas and normalized route-cardinality caps. These are single-node SQLite controls, not distributed abuse protection.
+- Login attempts are throttled using keyed client-address fingerprints. Apply an additional trusted reverse-proxy rate limit before any shared deployment, and configure trusted proxy headers correctly behind TLS termination.
+- Health and readiness probes are public for orchestration. Operator reads and mutations require a session; state-changing requests also require session-bound CSRF protection.
+- The control plane does not probe arbitrary URLs or execute commands. Remediation remains simulation-only; no live infrastructure changes occur.
+- Request/response bodies, credentials, cookies, authorization headers, raw network hosts, SQL text and arbitrary span attributes are not accepted or persisted.
 - The SLO is a 5xx-based availability proxy, not a complete business-transaction availability SLI.
-- Event retention/compaction and a database migration framework are not implemented yet.
-- No live remediation is enabled. Future AI output will not grant execution permission.
+- Configurable retention runs at startup and periodically. SQLite row deletion is not a backup, legal/compliance retention guarantee, or automatic full-file compaction.
+- Docker Compose runtime verification, load/soak testing, backup/restore testing and multi-user authorization remain outstanding.
 
 ## Repository map
 
