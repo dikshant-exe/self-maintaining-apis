@@ -176,7 +176,7 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
     config = client.get("/v1/config").json()
-    assert config["database_schema_version"] == 5
+    assert config["database_schema_version"] == 6
     assert config["max_routes_per_service"] == 500
     dashboard = client.get("/")
     assert dashboard.status_code == 200
