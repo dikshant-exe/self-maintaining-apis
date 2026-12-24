@@ -176,7 +176,7 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
     config = client.get("/v1/config").json()
-    assert config["database_schema_version"] == 4
+    assert config["database_schema_version"] == 5
     assert config["max_routes_per_service"] == 500
     dashboard = client.get("/")
     assert dashboard.status_code == 200
@@ -565,7 +565,7 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
 
     upgraded = Store(database_path)
     with upgraded.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 4
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 5
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
         ).fetchone() is not None
