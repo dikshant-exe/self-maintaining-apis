@@ -8,10 +8,10 @@ import pytest
 from api_steward.store import Store
 
 
-def test_operator_account_migration_creates_schema_version_six(tmp_path):
+def test_operator_account_migration_creates_schema_version_seven(tmp_path):
     store = Store(str(tmp_path / "accounts.sqlite3"))
 
-    assert store.schema_version() == 6
+    assert store.schema_version() == 7
     with store.connect() as db:
         columns = {
             row["name"]
@@ -122,3 +122,97 @@ def test_schema_v5_upgrade_adds_user_binding_without_losing_legacy_sessions(tmp_
     assert row is not None
     assert row["session_hash"] == session_hash
     assert row["user_id"] is None
+
+
+def test_dry_run_idempotency_persists_policy_evidence_and_actor(tmp_path):
+    from api_steward.store import IdempotencyConflict
+
+    store = Store(str(tmp_path / "actions.sqlite3"))
+    now = datetime.now(timezone.utc)
+    user_id = store.create_operator_user(
+        "action.operator",
+        "pbkdf2_sha256$310000$example$hash",
+        "operator",
+        now,
+    )
+    incident_id = store.open_or_update_incident(
+        "checkout-api",
+        "5xx_rate",
+        "warning",
+        "Elevated 5xx rate",
+        {"sample_count": 10},
+        now,
+    )
+    first_id, first_duplicate = store.create_dry_run(
+        incident_id,
+        "notify_owner",
+        "same-action-key-0001",
+        "policy-v1",
+        ("incident_is_open", "action_is_allowlisted"),
+        ("simulation_recorded", "no_external_side_effect"),
+        user_id,
+    )
+    repeated_id, repeated_duplicate = store.create_dry_run(
+        incident_id,
+        "notify_owner",
+        "same-action-key-0001",
+        "policy-v1",
+        ("incident_is_open", "action_is_allowlisted"),
+        ("simulation_recorded", "no_external_side_effect"),
+        user_id,
+    )
+
+    assert first_id == repeated_id
+    assert first_duplicate is False
+    assert repeated_duplicate is True
+    action = store.list_dry_runs()[0]
+    assert action["requested_by_user_id"] == user_id
+    assert action["policy_version"] == "policy-v1"
+    assert action["preconditions"] == ["incident_is_open", "action_is_allowlisted"]
+    assert action["postconditions"] == ["simulation_recorded", "no_external_side_effect"]
+
+    other_incident_id = store.open_or_update_incident(
+        "checkout-api",
+        "p95_latency",
+        "warning",
+        "Elevated latency",
+        {"sample_count": 10},
+        now,
+    )
+    with pytest.raises(IdempotencyConflict):
+        store.create_dry_run(
+            other_incident_id,
+            "notify_owner",
+            "same-action-key-0001",
+            "policy-v1",
+            (),
+            (),
+            user_id,
+        )
+
+
+def test_dry_run_store_rejects_incident_resolved_before_insert(tmp_path):
+    from api_steward.store import IncidentNotOpen
+
+    store = Store(str(tmp_path / "actions.sqlite3"))
+    now = datetime.now(timezone.utc)
+    incident_id = store.open_or_update_incident(
+        "checkout-api",
+        "5xx_rate",
+        "warning",
+        "Elevated 5xx rate",
+        {"sample_count": 10},
+        now,
+    )
+    store.resolve_incident(incident_id, now)
+
+    with pytest.raises(IncidentNotOpen):
+        store.create_dry_run(
+            incident_id,
+            "notify_owner",
+            "resolved-action-key-001",
+            "policy-v1",
+            (),
+            (),
+            None,
+        )
