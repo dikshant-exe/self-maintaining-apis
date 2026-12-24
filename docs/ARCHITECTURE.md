@@ -49,8 +49,11 @@ The current code is deliberately smaller:
 - events: event ID, service, route template, method, status code, latency and timestamp.
 - incidents: service, signal type, severity, status, evidence and lifecycle timestamps.
 - action_dry_runs: incident, action name, simulation status and timestamp.
+- operator_users: case-insensitive username, PBKDF2 password hash, admin/operator/viewer role and active state.
+- operator_sessions: hashed opaque session token, credential fingerprint, expiry and optional operator user ID for account-bound sessions.
+- operator_login_attempts: keyed client fingerprint, time window and failed-attempt counter.
 - ingest_usage: per-service fixed-minute request and event quota counters.
-- SQLite `PRAGMA user_version`: current schema version (2), with a transactional v1-to-v2 migration that creates dependency-span storage; initialization rejects a database created by a newer unsupported schema.
+- SQLite `PRAGMA user_version`: current schema version 6. Ordered migrations add dependency spans, operator sessions, login throttling, operator accounts and account-bound sessions while preserving existing telemetry and legacy sessions.
 
 Future entities may include users, service registrations, API contracts, SLOs, deployments, traces, runbooks, policies, approvals, action attempts and audit events.
 
@@ -82,7 +85,9 @@ The receiver returns OTLP-compatible ExportTraceServiceResponse JSON. It accepts
 The dashboard is served as static HTML/CSS/JavaScript from FastAPI. It polls read-only endpoints every 30 seconds, pauses when the document is hidden, escapes telemetry-derived strings and labels detector and SLO windows separately.
 
 ## Current trust assumptions
-The prototype supports one shared operator secret, separate from all service-ingestion credentials. The operator secret exchanges for a short-lived server-side session; SQLite stores only the SHA-256 hash of the random session token and a fingerprint of the configured operator credential. The browser receives an HttpOnly, SameSite=Strict cookie and a session-bound CSRF token for state-changing operator routes. Rotating the configured operator secret invalidates existing sessions immediately. Dashboard/read routes, metrics and dry-run actions require an active operator session. Health and readiness probes remain public. This is not multi-user RBAC or tenant isolation. Keep the API and Collector on localhost or a trusted private network. Apply login rate limiting at the reverse proxy before any shared deployment. The retention worker remains single-node SQLite housekeeping, not a compliance archive or distributed lifecycle service.
+The operator console supports individual accounts with PBKDF2-SHA256 password hashes, per-password random salts and account-bound server-side sessions. The browser receives an HttpOnly, SameSite=Strict cookie; SQLite stores only the SHA-256 hash of the opaque session token and the account ID. Each request reloads the account's current role and active state, so role changes apply immediately and deactivation/password changes revoke sessions. Viewer accounts can read; operator/admin accounts can perform control-plane changes; only admins can manage accounts. The last active administrator cannot be demoted or disabled.
+
+The first administrator is created once from bootstrap environment variables only when the database contains no operator accounts. Bootstrap does not reset existing users; remove the bootstrap password from the runtime environment after first setup. The optional legacy shared-token login remains temporarily available and maps to administrator permissions for migration; unset it after moving operators to individual accounts. Tenant isolation is not implemented. Keep the API and Collector on localhost or a trusted private network. Apply login rate limiting at the reverse proxy before any shared deployment. The retention worker remains single-node SQLite housekeeping, not a compliance archive or distributed lifecycle service.
 
 
 ## Dependency evidence (v0.4)
@@ -117,8 +122,16 @@ GET /v1/auth/session reports whether the cookie maps to a non-expired session an
 Operator sessions use SQLite schema v3. Schema v4 adds `operator_login_attempts`, which stores a keyed client-address fingerprint, window start and failure count; it never stores raw client addresses. The default policy allows eight failed logins in 15 minutes, then returns HTTP 429 with Retry-After. Successful authentication clears that fingerprint's counter. Schema v1, v2 and v3 databases advance through the ordered v2 dependency, v3 session and v4 throttle migrations. Service-ingestion routes continue to use their own bearer credentials and do not accept operator sessions as ingestion credentials.
 
 
-## Operator login throttling (v0.7)
-Login attempts use the direct network peer address from the ASGI request, keyed with HMAC-SHA256 under the configured operator secret. Only the digest is stored. The SQLite transaction checks the active time window and increments failures atomically. The default threshold is eight failed attempts per 900 seconds. At the threshold the endpoint returns HTTP 429 with Retry-After; a successful login clears the bucket. A blocked bucket also blocks a correct credential until the window expires. This limit reduces repeated guessing from a single network peer; it does not replace reverse-proxy limits, MFA or distributed attack detection.
+## Operator login throttling (v0.7+)
+Login attempts use the direct network peer address from the ASGI request, keyed with HMAC-SHA256 under a configured operator/bootstrap/service secret, or a process-random fallback when no stable secret is configured. Only the digest is stored. The SQLite transaction checks the active time window and increments failures atomically. The default threshold is eight failed attempts per 900 seconds. At the threshold the endpoint returns HTTP 429 with Retry-After; a successful login clears the bucket. A blocked bucket also blocks a correct credential until the window expires. This limit reduces repeated guessing from a single network peer; it does not replace reverse-proxy limits, MFA or distributed attack detection.
 
 
 The login-attempt table is capped at 10,000 active client fingerprints. At capacity, a new unknown fingerprint with an invalid credential is rejected with the configured Retry-After window rather than creating another row. A valid operator credential can still establish a session. Expired buckets are pruned during login attempts. This bounds SQLite state under address spraying; reverse-proxy limits are still required for public/shared instances.
+
+
+## Multi-user authentication and authorization (schema v5-v6)
+Schema v5 adds case-insensitive unique operator usernames, password hashes, admin/operator/viewer roles, active-state flags and account timestamps. Passwords are hashed with PBKDF2-HMAC-SHA256, a random 16-byte salt and 310,000 iterations. Login verifies with constant-time digest comparison and uses a dummy hash for unknown usernames to reduce account-enumeration timing differences.
+
+Schema v6 adds an optional user ID to server-side operator sessions and an index for account session lookup. Account sessions use a fixed account-session credential fingerprint plus a random 256-bit opaque cookie token; the database stores only its SHA-256 hash. On each request, the current account and role are loaded from SQLite rather than trusting a role embedded in the cookie. Disabling an account or changing its password deletes its active sessions. Role changes take effect on the next request.
+
+The route policy is method-sensitive for the operator console: viewers can use read-only GET routes and log out; operators and admins can perform control-plane mutations; account administration routes require the admin role. Service-ingestion endpoints remain independently authorized by service-scoped bearer credentials. The optional legacy shared-token session is a temporary administrator-compatible migration path and should be removed after account migration. No live infrastructure actions are enabled by this authentication milestone.
