@@ -135,7 +135,7 @@ class OperatorLogin(BaseModel):
     password: str | None = Field(default=None, min_length=12, max_length=1024)
 
     @model_validator(mode="after")
-    def require_one_credential_mode(self) -> "OperatorLogin":
+    def require_one_credential_mode(self) -> OperatorLogin:
         legacy = self.access_token is not None
         account = self.username is not None and self.password is not None
         if legacy == account or (self.username is None) != (self.password is None):
