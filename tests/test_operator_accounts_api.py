@@ -100,3 +100,76 @@ def test_bootstrap_admin_is_created_once_and_never_resets_existing_password(tmp_
     assert account is not None
     assert account["role"] == "admin"
     assert account["password_hash"] == original_hash
+
+
+def test_admin_can_create_and_list_accounts_without_password_hashes(client):
+    created = client.post(
+        "/v1/admin/users",
+        json={
+            "username": "read.only",
+            "password": "long-enough-account-password",
+            "role": "viewer",
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["role"] == "viewer"
+    assert "password_hash" not in created.json()
+
+    listed = client.get("/v1/admin/users")
+    assert listed.status_code == 200
+    assert any(user["username"] == "read.only" for user in listed.json())
+    assert "password_hash" not in str(listed.json())
+
+
+def test_viewer_can_read_but_cannot_mutate_or_manage_accounts(client):
+    client.post(
+        "/v1/admin/users",
+        json={
+            "username": "read.only",
+            "password": "long-enough-account-password",
+            "role": "viewer",
+        },
+    )
+    client.cookies.clear()
+    login = client.post(
+        "/v1/auth/login",
+        json={"username": "read.only", "password": "long-enough-account-password"},
+    )
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+
+    assert client.get("/v1/overview").status_code == 200
+    assert client.post("/v1/demo/seed").status_code == 403
+    assert client.get("/v1/admin/users").status_code == 403
+    assert client.post("/v1/auth/logout").status_code == 204
+
+
+def test_last_active_admin_cannot_be_demoted_or_deactivated(client):
+    from api_steward.main import store
+
+    admin_id = store.create_operator_user(
+        "sole.admin",
+        hash_password("long-enough-account-password"),
+        "admin",
+        datetime.now(timezone.utc),
+    )
+    client.cookies.clear()
+    login = client.post(
+        "/v1/auth/login",
+        json={"username": "sole.admin", "password": "long-enough-account-password"},
+    )
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+
+    demote = client.patch(
+        f"/v1/admin/users/{admin_id}",
+        json={"role": "viewer"},
+    )
+    assert demote.status_code == 409
+    deactivate = client.patch(
+        f"/v1/admin/users/{admin_id}",
+        json={"is_active": False},
+    )
+    assert deactivate.status_code == 409
+    assert store.get_operator_user_by_id(admin_id)["role"] == "admin"
+    assert store.get_operator_user_by_id(admin_id)["is_active"] == 1
