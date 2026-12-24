@@ -77,7 +77,7 @@ Exit: one narrowly scoped action works in a test environment and can be disabled
 Exit: AI improves investigation speed without changing authorization decisions.
 
 ## M7 — Hardening and release candidate
-- [ ] Multi-user authentication and role-based access.
+- [ ] Multi-user authentication and role-based access (foundation in progress: schema v5 operator accounts, admin/operator/viewer role values, active-state storage, and PBKDF2-SHA256 password-hashing primitives exist; login, user-bound sessions, route enforcement, provisioning and end-to-end tests remain unfinished).
 - [ ] Tenant isolation if hosted/multi-tenant use is validated.
 - [ ] Secrets handling and rotation guidance.
 - [ ] Threat-model review and security testing.
