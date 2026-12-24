@@ -1120,6 +1120,26 @@ def test_operator_login_creates_httponly_session_and_logout_revokes_it(client):
     assert client.get("/v1/overview").status_code == 401
 
 
+
+def test_operator_cookie_can_be_forced_secure_behind_tls_terminating_proxy(client, monkeypatch):
+    from dataclasses import replace
+
+    from api_steward.main import settings
+
+    client.cookies.clear()
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(settings, operator_cookie_secure=True),
+    )
+    login = client.post(
+        "/v1/auth/login",
+        json={"access_token": settings.operator_access_token},
+    )
+    assert login.status_code == 200
+    assert "secure" in login.headers["set-cookie"].lower()
+
+
+
 def test_operator_session_expiry_is_enforced_from_database(client):
     import hashlib
     from datetime import timedelta
