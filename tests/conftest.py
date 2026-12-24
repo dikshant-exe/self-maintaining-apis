@@ -44,7 +44,7 @@ def client(tmp_path, monkeypatch):
         "/v1/auth/login",
         json={"access_token": config.operator_access_token},
     )
-    assert login.status_code == 200
+    assert login.status_code == 200, login.text
     test_client.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
     return test_client
 
