@@ -14,6 +14,14 @@ class RouteCardinalityExceeded(ValueError):
     """Raised when a service attempts to introduce too many route templates."""
 
 
+class IdempotencyConflict(ValueError):
+    """Raised when an idempotency key is reused for a different action."""
+
+
+class IncidentNotOpen(ValueError):
+    """Raised when an action is requested for an incident that is not open."""
+
+
 class Store:
     """Small SQLite store for the single-node development and self-hosted prototype."""
 
@@ -33,7 +41,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 6:
+            if current_schema > 7:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
@@ -191,6 +199,36 @@ class Store:
                     "ON operator_sessions(user_id)"
                 )
                 db.execute("PRAGMA user_version = 6")
+                db.commit()
+            if current_schema < 7:
+                db.execute("BEGIN IMMEDIATE")
+                columns = {
+                    row["name"]
+                    for row in db.execute("PRAGMA table_info(action_dry_runs)").fetchall()
+                }
+                additions = {
+                    "idempotency_key": "TEXT",
+                    "policy_version": "TEXT NOT NULL DEFAULT 'policy-v1'",
+                    "preconditions_json": "TEXT NOT NULL DEFAULT '[]'",
+                    "postconditions_json": "TEXT NOT NULL DEFAULT '[]'",
+                    "requested_by_user_id": (
+                        "INTEGER REFERENCES operator_users(id) ON DELETE SET NULL"
+                    ),
+                }
+                for column, definition in additions.items():
+                    if column not in columns:
+                        db.execute(
+                            f"ALTER TABLE action_dry_runs ADD COLUMN {column} {definition}"
+                        )
+                db.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_action_dry_runs_idempotency "
+                    "ON action_dry_runs(idempotency_key) WHERE idempotency_key IS NOT NULL"
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_action_dry_runs_user "
+                    "ON action_dry_runs(requested_by_user_id)"
+                )
+                db.execute("PRAGMA user_version = 7")
                 db.commit()
 
     def schema_version(self) -> int:
@@ -867,19 +905,71 @@ class Store:
             ).fetchone()
             return int(row["total"])
 
-    def create_dry_run(self, incident_id: int, action_name: str) -> int:
+    def create_dry_run(
+        self,
+        incident_id: int,
+        action_name: str,
+        idempotency_key: str,
+        policy_version: str,
+        preconditions: tuple[str, ...],
+        postconditions: tuple[str, ...],
+        requested_by_user_id: int | None,
+    ) -> tuple[int, bool]:
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT id, incident_id, action_name FROM action_dry_runs
+                   WHERE idempotency_key = ?""",
+                (idempotency_key,),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    int(existing["incident_id"]) != incident_id
+                    or existing["action_name"] != action_name
+                ):
+                    raise IdempotencyConflict(
+                        "Idempotency-Key was already used for a different action"
+                    )
+                return int(existing["id"]), True
+
+            incident = db.execute(
+                "SELECT status FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+            if incident is None or incident["status"] != "open":
+                raise IncidentNotOpen("The incident must still be open to create a simulation")
+
             cursor = db.execute(
                 """INSERT INTO action_dry_runs
-                   (incident_id, action_name, status, created_at)
-                   VALUES (?, ?, 'simulated', ?)""",
-                (incident_id, action_name, datetime.now(timezone.utc).isoformat()),
+                   (incident_id, action_name, status, created_at, idempotency_key,
+                    policy_version, preconditions_json, postconditions_json,
+                    requested_by_user_id)
+                   VALUES (?, ?, 'simulated', ?, ?, ?, ?, ?, ?)""",
+                (
+                    incident_id,
+                    action_name,
+                    datetime.now(timezone.utc).isoformat(),
+                    idempotency_key,
+                    policy_version,
+                    json.dumps(preconditions),
+                    json.dumps(postconditions),
+                    requested_by_user_id,
+                ),
             )
-            return int(cursor.lastrowid)
+            return int(cursor.lastrowid), False
 
-    def list_dry_runs(self) -> list[sqlite3.Row]:
+    def list_dry_runs(self) -> list[dict[str, Any]]:
         with self.connect() as db:
-            return list(db.execute("SELECT * FROM action_dry_runs ORDER BY id DESC LIMIT 100").fetchall())
+            rows = db.execute(
+                "SELECT * FROM action_dry_runs ORDER BY id DESC LIMIT 100"
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["preconditions"] = json.loads(item.pop("preconditions_json", "[]"))
+            item["postconditions"] = json.loads(item.pop("postconditions_json", "[]"))
+            result.append(item)
+        return result
 
     def summary_since(
         self, since: datetime, service: str | None = None, until: datetime | None = None
