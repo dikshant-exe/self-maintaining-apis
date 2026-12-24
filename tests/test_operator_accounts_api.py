@@ -175,3 +175,32 @@ def test_last_active_admin_cannot_be_demoted_or_deactivated(client):
     assert deactivate.status_code == 409
     assert store.get_operator_user_by_id(admin_id)["role"] == "admin"
     assert store.get_operator_user_by_id(admin_id)["is_active"] == 1
+
+
+def test_account_authentication_works_without_legacy_shared_secret(client, monkeypatch):
+    from dataclasses import replace
+
+    from api_steward.main import settings, store
+
+    user_id = store.create_operator_user(
+        "account.only",
+        hash_password("long-enough-account-password"),
+        "operator",
+        datetime.now(timezone.utc),
+    )
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(settings, operator_access_token=""),
+    )
+    client.cookies.clear()
+
+    login = client.post(
+        "/v1/auth/login",
+        json={"username": "account.only", "password": "long-enough-account-password"},
+    )
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+    session = client.get("/v1/auth/session").json()
+    assert session["user"]["id"] == user_id
+    assert client.get("/v1/overview").status_code == 200
+    assert client.post("/v1/demo/seed").status_code == 202
