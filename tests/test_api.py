@@ -52,11 +52,28 @@ def test_dry_run_never_executes_action(client):
     for index in range(10):
         client.post("/v1/events", json=event_payload(index, status_code=500))
     incident = client.get("/v1/incidents?service=checkout-api").json()[0]
-    response = client.post(f"/v1/incidents/{incident['id']}/actions/dry-run")
+    headers = {"Idempotency-Key": "dry-run-checkout-incident-0001"}
+    response = client.post(
+        f"/v1/incidents/{incident['id']}/actions/dry-run",
+        headers=headers,
+    )
     assert response.status_code == 202
     body = response.json()
     assert body["status"] == "simulated"
+    assert body["decision"] == "simulate_only"
+    assert body["policy_version"] == "policy-v1"
     assert body["executed"] is False
+    assert body["live_execution_enabled"] is False
+    assert "incident_is_open" in body["preconditions"]
+    assert "no_external_side_effect" in body["postconditions"]
+
+    repeated = client.post(
+        f"/v1/incidents/{incident['id']}/actions/dry-run",
+        headers=headers,
+    )
+    assert repeated.status_code == 202
+    assert repeated.json()["duplicate"] is True
+    assert repeated.json()["action_id"] == body["action_id"]
 
 
 def test_unknown_dry_run_action_is_rejected(client):
