@@ -59,10 +59,3 @@ def test_event_retention_must_cover_the_configured_slo_window():
 def test_route_cardinality_setting_rejects_out_of_range_values(value):
     with pytest.raises(ValueError, match="MAX_ROUTES_PER_SERVICE"):
         Settings(max_routes_per_service=value)
-
-
-
-@pytest.mark.parametrize("value", [0, -1, 50_001])
-def test_route_cardinality_setting_rejects_out_of_range_values(value):
-    with pytest.raises(ValueError, match="MAX_ROUTES_PER_SERVICE"):
-        Settings(max_routes_per_service=value)
