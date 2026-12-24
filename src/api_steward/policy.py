@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 POLICY_VERSION = "policy-v1"
 ALLOWED_SIMULATIONS = frozenset({"notify_owner"})
