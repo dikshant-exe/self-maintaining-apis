@@ -11,7 +11,7 @@ from api_steward.store import Store
 def test_operator_account_migration_creates_schema_version_six(tmp_path):
     store = Store(str(tmp_path / "accounts.sqlite3"))
 
-    assert store.schema_version() == 5
+    assert store.schema_version() == 6
     with store.connect() as db:
         columns = {
             row["name"]
