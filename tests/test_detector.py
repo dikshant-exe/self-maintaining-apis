@@ -46,7 +46,7 @@ def test_dependency_error_rate_opens_and_resolves_incident_on_recovery(tmp_path)
     store, detector = create_detector(tmp_path)
     now = datetime.now(timezone.utc)
     failed_calls = [
-        make_dependency_span(index, is_error=index < 2, observed_at=now)
+        make_dependency_span(index, is_error=index <= 2, observed_at=now)
         for index in range(1, 4)
     ]
     assert store.insert_dependency_spans(failed_calls) == 3
