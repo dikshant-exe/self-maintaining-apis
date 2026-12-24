@@ -81,3 +81,44 @@ def test_operator_account_update_rejects_unknown_roles_and_empty_changes(tmp_pat
         store.update_operator_user(user_id, role="superuser", now=now)
     assert not store.update_operator_user(user_id, now=now)
     assert store.get_operator_user_by_id(user_id)["role"] == "operator"
+
+
+def test_schema_v5_upgrade_adds_user_binding_without_losing_legacy_sessions(tmp_path):
+    database_path = str(tmp_path / "v5-upgrade.sqlite3")
+    store = Store(database_path)
+    now = datetime.now(timezone.utc)
+    session_hash = "a" * 64
+    fingerprint = "b" * 64
+    store.create_operator_session(session_hash, fingerprint, now, now.replace(year=now.year + 1))
+
+    # Rebuild the session table in its exact pre-v6 shape to exercise the real upgrade.
+    with sqlite3.connect(database_path) as db:
+        db.execute(
+            """CREATE TABLE operator_sessions_v5 (
+                session_hash TEXT PRIMARY KEY,
+                credential_fingerprint TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )"""
+        )
+        db.execute(
+            """INSERT INTO operator_sessions_v5
+               SELECT session_hash, credential_fingerprint, created_at, expires_at
+               FROM operator_sessions"""
+        )
+        db.execute("DROP TABLE operator_sessions")
+        db.execute("ALTER TABLE operator_sessions_v5 RENAME TO operator_sessions")
+        db.execute("PRAGMA user_version = 5")
+
+    upgraded = Store(database_path)
+    assert upgraded.schema_version() == 6
+    with upgraded.connect() as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(operator_sessions)")}
+        row = db.execute(
+            "SELECT session_hash, user_id FROM operator_sessions WHERE session_hash = ?",
+            (session_hash,),
+        ).fetchone()
+    assert "user_id" in columns
+    assert row is not None
+    assert row["session_hash"] == session_hash
+    assert row["user_id"] is None
