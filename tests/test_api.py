@@ -1110,6 +1110,8 @@ def test_operator_login_creates_httponly_session_and_logout_revokes_it(client):
     session = client.get("/v1/auth/session")
     assert session.status_code == 200
     assert session.json()["authenticated"] is True
+    assert session.json()["user"]["username"] == "legacy"
+    assert session.json()["user"]["role"] == "admin"
 
     protected = client.get("/v1/overview")
     assert protected.status_code == 200
