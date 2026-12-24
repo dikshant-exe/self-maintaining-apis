@@ -6,18 +6,20 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 
 **This is an engineering prototype, not a production self-healing system.** It does not execute infrastructure changes, deploy or roll back code, send notifications, or modify customer data.
 
-## What works in v0.6.0
+## What works in v0.7.0
 
 - FastAPI control plane with liveness and database-readiness endpoints.
 - SQLite persistence in WAL mode for normalized events, redacted dependency spans, incidents and dry-run records.
 - Single-event and single-service batched event ingestion with idempotency.
 - Separate service-scoped ingestion credentials and operator-console authentication; service tokens cannot unlock reads or simulations.
+- Persistent SQLite login throttling: eight failed operator logins per 15-minute window by default, followed by HTTP 429 / Retry-After; successful authentication clears the client bucket.
+- Login throttling persists only a keyed client-address fingerprint and counters, never a raw IP address.
 - Short-lived server-side operator sessions stored by SHA-256 session hash, delivered in HttpOnly, SameSite=Strict cookies.
 - Session-bound CSRF protection on state-changing operator actions; rotating the operator secret invalidates existing sessions immediately.
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
 - Per-service normalized route-template cardinality caps, evaluated within the event-retention window.
 - Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
-- Versioned SQLite schema upgrades from v1 to v3 using `PRAGMA user_version`, adding dependency-span storage and hashed operator-session records while preserving existing telemetry and incidents.
+- Versioned SQLite schema upgrades from v1 to v4 using `PRAGMA user_version`, adding dependency-span storage, hashed operator sessions and bounded login-attempt state while preserving existing telemetry and incidents.
 - OTLP/HTTP JSON ingestion for HTTP SERVER and CLIENT spans through an OpenTelemetry Collector.
 - Whitelisted server-span mapping for request events, plus redacted client-span dependency edges. Logical service or technology labels, bounded operation, error outcome and latency are retained; raw URLs, network hosts, SQL text, headers and span status messages are discarded.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
@@ -39,7 +41,7 @@ Requires Python 3.11 or newer.
 4. Run: `uvicorn api_steward.main:app --reload --app-dir src`.
 5. Open http://127.0.0.1:8000/, then unlock the console with the operator token. The API reference is at http://127.0.0.1:8000/docs.
 
-The operator token protects dashboard reads, metrics and control-plane actions. It is separate from service-ingestion tokens and cannot be disabled by setting `API_STEWARD_INGEST_AUTH_REQUIRED=false`. Sessions expire after eight hours by default. The cookie is marked Secure when the application sees an HTTPS request; configure trusted proxy headers correctly when TLS terminates upstream. Apply login rate limiting at the reverse proxy before any shared deployment. Health and readiness probes remain public for orchestration. This is one shared operator identity, not multi-user RBAC or tenant isolation.
+The operator token protects dashboard reads, metrics and control-plane actions. It is separate from service-ingestion tokens and cannot be disabled by setting `API_STEWARD_INGEST_AUTH_REQUIRED=false`. Sessions expire after eight hours by default. Operator login is limited by a hashed client-address bucket (eight failures in 15 minutes by default), configurable with `API_STEWARD_OPERATOR_LOGIN_MAX_FAILURES` and `API_STEWARD_OPERATOR_LOGIN_WINDOW_SECONDS`. The cookie is marked Secure when the application sees an HTTPS request; configure trusted proxy headers correctly when TLS terminates upstream. Apply login rate limiting at the reverse proxy before any shared deployment. Health and readiness probes remain public for orchestration. This is one shared operator identity, not multi-user RBAC or tenant isolation.
 
 ### Data retention
 

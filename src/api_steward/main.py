@@ -86,7 +86,7 @@ async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="API Steward",
     summary="A policy-governed API reliability engine",
-    version="0.6.0",
+    version="0.7.0",
     lifespan=app_lifespan,
     description=(
         "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
@@ -232,7 +232,27 @@ def operator_login(
             status_code=503,
             detail="Operator authentication is not configured",
         )
-    if not hmac.compare_digest(payload.access_token, expected):
+    credential_valid = hmac.compare_digest(payload.access_token, expected)
+    client_address = request.client.host if request.client is not None else "unknown"
+    client_fingerprint = hmac.new(
+        expected.encode("ascii"),
+        client_address.encode("utf-8", errors="replace"),
+        hashlib.sha256,
+    ).hexdigest()
+    retry_after = store.consume_operator_login_attempt(
+        client_fingerprint,
+        int(time.time()),
+        settings.operator_login_max_failures,
+        settings.operator_login_window_seconds,
+        authenticated=credential_valid,
+    )
+    if retry_after:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed operator logins; retry after the cooldown",
+            headers={"Retry-After": str(retry_after)},
+        )
+    if not credential_valid:
         raise HTTPException(
             status_code=401,
             detail="Invalid operator credential",
@@ -907,6 +927,8 @@ def read_configuration() -> dict[str, Any]:
         "configured_service_credentials": len(settings.service_ingest_tokens),
         "operator_authentication_configured": bool(settings.operator_access_token),
         "operator_session_ttl_seconds": settings.operator_session_ttl_seconds,
+        "operator_login_max_failures": settings.operator_login_max_failures,
+        "operator_login_window_seconds": settings.operator_login_window_seconds,
         "max_ingest_requests_per_minute": settings.max_ingest_requests_per_minute,
         "max_ingest_events_per_minute": settings.max_ingest_events_per_minute,
         "max_routes_per_service": settings.max_routes_per_service,

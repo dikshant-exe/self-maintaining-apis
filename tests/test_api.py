@@ -176,7 +176,7 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
     config = client.get("/v1/config").json()
-    assert config["database_schema_version"] == 3
+    assert config["database_schema_version"] == 4
     assert config["max_routes_per_service"] == 500
     dashboard = client.get("/")
     assert dashboard.status_code == 200
@@ -544,12 +544,15 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
     )
     assert store.insert_event(preserved_event)
     with store.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 3
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 4
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
         ).fetchone() is not None
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='operator_sessions'"
+        ).fetchone() is not None
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='operator_login_attempts'"
         ).fetchone() is not None
 
     # Simulate a database created by v0.3 (schema v1) and verify the v0.4
@@ -557,16 +560,20 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
     with sqlite3.connect(database_path) as db:
         db.execute("DROP TABLE dependency_spans")
         db.execute("DROP TABLE operator_sessions")
+        db.execute("DROP TABLE operator_login_attempts")
         db.execute("PRAGMA user_version = 1")
 
     upgraded = Store(database_path)
     with upgraded.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 3
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 4
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
         ).fetchone() is not None
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='operator_sessions'"
+        ).fetchone() is not None
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='operator_login_attempts'"
         ).fetchone() is not None
     assert [
         row["event_id"]
@@ -1206,3 +1213,183 @@ def test_demo_seed_requires_operator_session_and_csrf_protection(client):
     assert result.json()["accepted"] == 60
     assert result.json()["duplicates"] == 0
     assert store.summary_since(datetime.now(timezone.utc) - timedelta(minutes=5))["request_count"] == 60
+
+
+
+def test_operator_login_is_rate_limited_by_keyed_client_fingerprint(client, monkeypatch):
+    from dataclasses import replace
+
+    from api_steward.main import settings, store
+
+    client.cookies.clear()
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(
+            settings,
+            operator_login_max_failures=3,
+            operator_login_window_seconds=600,
+        ),
+    )
+    for _ in range(2):
+        response = client.post(
+            "/v1/auth/login",
+            json={"access_token": "wrong-operator-secret-0123456789abcdef"},
+        )
+        assert response.status_code == 401
+
+    blocked = client.post(
+        "/v1/auth/login",
+        json={"access_token": "wrong-operator-secret-0123456789abcdef"},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+
+    valid_while_blocked = client.post(
+        "/v1/auth/login",
+        json={"access_token": settings.operator_access_token},
+    )
+    assert valid_while_blocked.status_code == 429
+
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT client_fingerprint, failure_count FROM operator_login_attempts"
+        ).fetchall()
+    assert len(rows) == 1
+    assert len(rows[0]["client_fingerprint"]) == 64
+    assert rows[0]["client_fingerprint"] != "testclient"
+    assert rows[0]["failure_count"] == 3
+
+
+def test_successful_operator_login_clears_prior_failed_attempts(client):
+    import hashlib
+    import hmac
+    import time
+
+    from api_steward.main import settings, store
+
+    client.cookies.clear()
+    fingerprint = hmac.new(
+        settings.operator_access_token.encode("ascii"),
+        b"testclient",
+        hashlib.sha256,
+    ).hexdigest()
+    store.consume_operator_login_attempt(
+        fingerprint,
+        int(time.time()),
+        8,
+        900,
+        authenticated=False,
+    )
+
+    login = client.post(
+        "/v1/auth/login",
+        json={"access_token": settings.operator_access_token},
+    )
+    assert login.status_code == 200
+
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT 1 FROM operator_login_attempts WHERE client_fingerprint = ?",
+            (fingerprint,),
+        ).fetchone()
+    assert row is None
+
+
+
+def test_operator_login_failure_window_expires_and_starts_a_fresh_bucket(client):
+    from api_steward.main import store
+
+    fingerprint = "a" * 64
+    assert store.consume_operator_login_attempt(
+        fingerprint,
+        1000,
+        2,
+        60,
+        authenticated=False,
+    ) == 0
+    assert store.consume_operator_login_attempt(
+        fingerprint,
+        1001,
+        2,
+        60,
+        authenticated=False,
+    ) == 59
+
+    # The previous 60-second window expires at 1060; the next failed attempt
+    # starts a fresh window instead of carrying the old counter forward.
+    assert store.consume_operator_login_attempt(
+        fingerprint,
+        1061,
+        2,
+        60,
+        authenticated=False,
+    ) == 0
+    with store.connect() as db:
+        row = db.execute(
+            """SELECT window_started_at, failure_count FROM operator_login_attempts
+               WHERE client_fingerprint = ?""",
+            (fingerprint,),
+        ).fetchone()
+    assert row["window_started_at"] == 1061
+    assert row["failure_count"] == 1
+
+
+def test_operator_login_attempt_buckets_are_isolated_by_fingerprint(client):
+    from api_steward.main import store
+
+    first = "1" * 64
+    second = "2" * 64
+    for fingerprint in (first, second):
+        assert store.consume_operator_login_attempt(
+            fingerprint,
+            2000,
+            2,
+            60,
+            authenticated=False,
+        ) == 0
+
+    first_block = store.consume_operator_login_attempt(
+        first,
+        2001,
+        2,
+        60,
+        authenticated=False,
+    )
+    second_still_allowed = store.consume_operator_login_attempt(
+        second,
+        2001,
+        2,
+        60,
+        authenticated=True,
+    )
+    assert first_block == 59
+    assert second_still_allowed == 0
+
+
+
+def test_operator_login_fingerprint_table_has_a_hard_capacity_limit(client):
+    from api_steward.main import store
+
+    first = "a" * 64
+    second = "b" * 64
+    overflow = "c" * 64
+    store.consume_operator_login_attempt(
+        first, 3000, 8, 900, authenticated=False, max_tracked_clients=2
+    )
+    store.consume_operator_login_attempt(
+        second, 3000, 8, 900, authenticated=False, max_tracked_clients=2
+    )
+
+    rejected_unknown = store.consume_operator_login_attempt(
+        overflow, 3000, 8, 900, authenticated=False, max_tracked_clients=2
+    )
+    allowed_valid = store.consume_operator_login_attempt(
+        overflow, 3000, 8, 900, authenticated=True, max_tracked_clients=2
+    )
+    assert rejected_unknown == 900
+    assert allowed_valid == 0
+    with store.connect() as db:
+        rows = db.execute(
+            "SELECT client_fingerprint FROM operator_login_attempts ORDER BY client_fingerprint"
+        ).fetchall()
+    assert [row["client_fingerprint"] for row in rows] == [first, second]

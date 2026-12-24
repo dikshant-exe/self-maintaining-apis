@@ -61,10 +61,10 @@ Deliverables: a simple interface that makes system state and action risk obvious
 
 ## Immediate next tasks
 1. Add per-user identities, RBAC and tenant boundaries; v0.6 adds a single shared operator secret and session-gated read access only.
-2. Add operator login throttling and per-service credential rotation/onboarding tooling.
+2. Add reverse-proxy login throttling for public/shared deployments and per-service credential rotation/onboarding tooling; v0.7 includes a persistent per-client-address login throttle.
 3. Validate the authored Compose stack on a Docker-capable host and automate a real Collector smoke test in CI.
 4. Create a typed policy simulator with preconditions, approval expiry, idempotency, durable audit and verification windows.
-5. Expand migration coverage beyond the implemented v1-to-v3 migrations; evaluate PostgreSQL only if multi-user or concurrency needs justify it.
+5. Expand migration coverage beyond the implemented v1-to-v4 migrations; evaluate PostgreSQL only if multi-user or concurrency needs justify it.
 6. Validate the problem with real API operators before expanding the feature surface.
 
 ## Definition of done

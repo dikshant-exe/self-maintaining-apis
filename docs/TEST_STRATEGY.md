@@ -116,5 +116,16 @@ Still missing: user authentication and read-side authorization, token rotation t
 - Logout revokes the server-side session; expired sessions are deleted and rejected.
 - Rotating the configured operator credential invalidates old sessions immediately.
 - State-changing operator endpoints reject missing or invalid session-bound CSRF headers.
-- SQLite v1 databases migrate to v3, creating dependency and operator-session tables while preserving existing event records.
+- SQLite v1 databases migrate through v2, v3 and v4, creating dependency, operator-session and login-throttle tables while preserving existing event records.
 - Operator authentication fails closed when no operator secret is configured.
+
+
+## v0.7 operator login-throttle regressions
+- Failed logins are counted atomically in the configured SQLite time window.
+- The configured failure threshold triggers HTTP 429 with a positive Retry-After value.
+- Correct credentials are also throttled while the client bucket is blocked.
+- A successful login clears prior failed attempts for that client fingerprint.
+- Only a 64-character keyed fingerprint and counters are stored; raw client addresses are not stored.
+- Login-throttle limits reject invalid configuration values.
+- A v1 database upgrades through schema versions v2, v3 and v4 while retaining existing request events.
+- The login-fingerprint table refuses new failed-login buckets at its configured hard capacity while continuing to permit a correct operator credential.

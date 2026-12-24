@@ -114,4 +114,11 @@ The operator console uses a single configured shared secret, `API_STEWARD_OPERAT
 
 GET /v1/auth/session reports whether the cookie maps to a non-expired session and provides a CSRF token derived from the session ID and operator secret. State-changing operator routes require that token in `X-CSRF-Token`. POST /v1/auth/logout revokes the server-side session. The session query checks the current operator-secret fingerprint, so changing the configured secret immediately invalidates old sessions.
 
-Operator sessions use SQLite schema v3. Schema v1 and v2 upgrade transactionally through the existing dependency-span migration and the new operator-session table migration. Service-ingestion routes continue to use their own bearer credentials and do not accept operator sessions as ingestion credentials.
+Operator sessions use SQLite schema v3. Schema v4 adds `operator_login_attempts`, which stores a keyed client-address fingerprint, window start and failure count; it never stores raw client addresses. The default policy allows eight failed logins in 15 minutes, then returns HTTP 429 with Retry-After. Successful authentication clears that fingerprint's counter. Schema v1, v2 and v3 databases advance through the ordered v2 dependency, v3 session and v4 throttle migrations. Service-ingestion routes continue to use their own bearer credentials and do not accept operator sessions as ingestion credentials.
+
+
+## Operator login throttling (v0.7)
+Login attempts use the direct network peer address from the ASGI request, keyed with HMAC-SHA256 under the configured operator secret. Only the digest is stored. The SQLite transaction checks the active time window and increments failures atomically. The default threshold is eight failed attempts per 900 seconds. At the threshold the endpoint returns HTTP 429 with Retry-After; a successful login clears the bucket. A blocked bucket also blocks a correct credential until the window expires. This limit reduces repeated guessing from a single network peer; it does not replace reverse-proxy limits, MFA or distributed attack detection.
+
+
+The login-attempt table is capped at 10,000 active client fingerprints. At capacity, a new unknown fingerprint with an invalid credential is rejected with the configured Retry-After window rather than creating another row. A valid operator credential can still establish a session. Expired buckets are pruned during login attempts. This bounds SQLite state under address spraying; reverse-proxy limits are still required for public/shared instances.

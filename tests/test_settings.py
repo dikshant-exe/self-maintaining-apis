@@ -86,3 +86,16 @@ def test_operator_access_token_must_differ_from_service_ingestion_tokens():
 def test_operator_session_ttl_rejects_out_of_range_values(ttl):
     with pytest.raises(ValueError, match="SESSION_TTL_SECONDS"):
         Settings(operator_session_ttl_seconds=ttl)
+
+
+
+@pytest.mark.parametrize("value", [0, -1, 101])
+def test_operator_login_max_failures_rejects_out_of_range_values(value):
+    with pytest.raises(ValueError, match="OPERATOR_LOGIN_MAX_FAILURES"):
+        Settings(operator_login_max_failures=value)
+
+
+@pytest.mark.parametrize("value", [0, 59, 86401])
+def test_operator_login_window_rejects_out_of_range_values(value):
+    with pytest.raises(ValueError, match="OPERATOR_LOGIN_WINDOW_SECONDS"):
+        Settings(operator_login_window_seconds=value)

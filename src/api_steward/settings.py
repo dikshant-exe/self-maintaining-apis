@@ -63,6 +63,12 @@ class Settings:
     operator_session_ttl_seconds: int = int(
         os.getenv("API_STEWARD_OPERATOR_SESSION_TTL_SECONDS", "28800")
     )
+    operator_login_max_failures: int = int(
+        os.getenv("API_STEWARD_OPERATOR_LOGIN_MAX_FAILURES", "8")
+    )
+    operator_login_window_seconds: int = int(
+        os.getenv("API_STEWARD_OPERATOR_LOGIN_WINDOW_SECONDS", "900")
+    )
     max_ingest_requests_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE", "120"))
     max_ingest_events_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE", "6000"))
     max_routes_per_service: int = int(os.getenv("API_STEWARD_MAX_ROUTES_PER_SERVICE", "500"))
@@ -98,6 +104,10 @@ class Settings:
             )
         if not 300 <= self.operator_session_ttl_seconds <= 86400:
             raise ValueError("API_STEWARD_OPERATOR_SESSION_TTL_SECONDS must be between 300 and 86400")
+        if not 1 <= self.operator_login_max_failures <= 100:
+            raise ValueError("API_STEWARD_OPERATOR_LOGIN_MAX_FAILURES must be between 1 and 100")
+        if not 60 <= self.operator_login_window_seconds <= 86400:
+            raise ValueError("API_STEWARD_OPERATOR_LOGIN_WINDOW_SECONDS must be between 60 and 86400")
         if not 1 <= self.max_ingest_requests_per_minute <= 100_000:
             raise ValueError("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE must be between 1 and 100000")
         if not 1 <= self.max_ingest_events_per_minute <= 1_000_000:

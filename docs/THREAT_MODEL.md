@@ -32,6 +32,8 @@
 - A separate operator secret and short-lived HttpOnly sessions protect dashboard/read routes and control-plane actions; service-ingestion tokens are not accepted for operator access.
 - State-changing cookie-authenticated actions require a session-bound CSRF header.
 - Operator sessions store only a SHA-256 hash and are invalidated when the configured operator credential rotates.
+- Operator login failures are counted in SQLite by a keyed client-address fingerprint; raw IP addresses are not persisted. The default is eight failures per 15-minute window with HTTP 429 / Retry-After.
+- Retain reverse-proxy rate limiting for shared deployments; a per-client app-level limit is not a defense against distributed credential guessing.
 - Per-user identity, RBAC, tenant isolation and audit attribution remain future requirements.
 - TLS for network transport.
 - No secrets in logs or event schemas.
@@ -60,3 +62,10 @@ Body-size limits do not replace authentication, rate limiting or network isolati
 - Per-service fixed one-minute request and event budgets are incremented in one SQLite `BEGIN IMMEDIATE` transaction. A rejected request returns HTTP 429 with `Retry-After` and does not persist the over-limit events.
 - Authentication defaults to required. An empty token map causes ingestion to fail closed with HTTP 503 rather than silently accept unauthenticated events.
 - The quotas are a local single-node first guardrail. They do not replace TLS, reverse-proxy limits, distributed quotas, tenant isolation or credential rotation tooling.
+
+
+## v0.7 login-attempt control
+The login endpoint applies a persistent fixed-window failure counter using a keyed digest of the direct client address. Raw client addresses are not written to SQLite. The counter is serialized with `BEGIN IMMEDIATE`, expires after the configured window, and is cleared after a successful login. The initial policy is eight failures per 15 minutes. This is a local first control: deployments behind a shared reverse proxy must configure a proxy-level login limit as well, and should not trust arbitrary forwarded-address headers.
+
+
+The login-throttle table has a 10,000-fingerprint ceiling. At capacity, new unknown failed-login fingerprints are rejected without allocating a row; valid operator credentials are still allowed. This bounds persistent state but is not a substitute for upstream request-rate limiting.

@@ -33,7 +33,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 3:
+            if current_schema > 4:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
@@ -140,6 +140,21 @@ class Store:
                     "ON operator_sessions(credential_fingerprint)"
                 )
                 db.execute("PRAGMA user_version = 3")
+                db.commit()
+            if current_schema < 4:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    """CREATE TABLE IF NOT EXISTS operator_login_attempts (
+                        client_fingerprint TEXT PRIMARY KEY,
+                        window_started_at INTEGER NOT NULL,
+                        failure_count INTEGER NOT NULL
+                    )"""
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_operator_login_attempts_window "
+                    "ON operator_login_attempts(window_started_at)"
+                )
+                db.execute("PRAGMA user_version = 4")
 
     def schema_version(self) -> int:
         with self.connect() as db:
@@ -500,6 +515,72 @@ class Store:
                     expires_at.astimezone(timezone.utc).isoformat(),
                 ),
             )
+
+    def consume_operator_login_attempt(
+        self,
+        client_fingerprint: str,
+        now_epoch: int,
+        max_failures: int,
+        window_seconds: int,
+        *,
+        authenticated: bool,
+        max_tracked_clients: int = 10_000,
+    ) -> int:
+        """Atomically throttle login attempts without storing raw client addresses."""
+        if len(client_fingerprint) != 64:
+            raise ValueError("client_fingerprint must be a SHA-256 hex digest")
+        if max_failures < 1 or window_seconds < 1 or max_tracked_clients < 1:
+            raise ValueError("login rate-limit bounds must be positive")
+
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM operator_login_attempts WHERE window_started_at <= ?",
+                (now_epoch - window_seconds,),
+            )
+            row = db.execute(
+                """SELECT window_started_at, failure_count
+                   FROM operator_login_attempts WHERE client_fingerprint = ?""",
+                (client_fingerprint,),
+            ).fetchone()
+
+            if row is None:
+                if authenticated:
+                    return 0
+                tracked_clients = int(
+                    db.execute("SELECT COUNT(*) FROM operator_login_attempts").fetchone()[0]
+                )
+                if tracked_clients >= max_tracked_clients:
+                    return window_seconds
+                db.execute(
+                    """INSERT INTO operator_login_attempts
+                       (client_fingerprint, window_started_at, failure_count)
+                       VALUES (?, ?, 1)""",
+                    (client_fingerprint, now_epoch),
+                )
+                return window_seconds if max_failures == 1 else 0
+
+            window_started_at = int(row["window_started_at"])
+            failure_count = int(row["failure_count"])
+            elapsed = max(0, now_epoch - window_started_at)
+            retry_after = max(1, window_seconds - elapsed)
+            if failure_count >= max_failures:
+                return retry_after
+
+            if authenticated:
+                db.execute(
+                    "DELETE FROM operator_login_attempts WHERE client_fingerprint = ?",
+                    (client_fingerprint,),
+                )
+                return 0
+
+            failure_count += 1
+            db.execute(
+                """UPDATE operator_login_attempts
+                   SET failure_count = ? WHERE client_fingerprint = ?""",
+                (failure_count, client_fingerprint),
+            )
+            return retry_after if failure_count >= max_failures else 0
 
     def get_operator_session(
         self,
