@@ -274,7 +274,7 @@ def operator_login(
         value=session_token,
         max_age=settings.operator_session_ttl_seconds,
         httponly=True,
-        secure=request.url.scheme == "https",
+        secure=settings.operator_cookie_secure or request.url.scheme == "https",
         samesite="strict",
         path="/",
     )
@@ -312,7 +312,7 @@ def operator_logout(request: Request, response: Response) -> Response:
         key=OPERATOR_SESSION_COOKIE,
         path="/",
         httponly=True,
-        secure=request.url.scheme == "https",
+        secure=settings.operator_cookie_secure or request.url.scheme == "https",
         samesite="strict",
     )
     response.headers["Cache-Control"] = "no-store"
