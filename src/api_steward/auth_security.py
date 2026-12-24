@@ -18,7 +18,8 @@ def hash_password(password: str) -> str:
     digest = hashlib.pbkdf2_hmac(
         "sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS
     )
-    encode = lambda value: base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+    def encode(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
     return f"${_PASSWORD_SCHEME}${_PASSWORD_ITERATIONS}${encode(salt)}${encode(digest)}"
 
 
@@ -34,7 +35,8 @@ def verify_password(password: str, encoded_hash: str) -> bool:
             or len(password) > 1024
         ):
             return False
-        decode = lambda value: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        def decode(value: str) -> bytes:
+            return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
         salt = decode(salt_text)
         expected = decode(digest_text)
         if len(salt) != _SALT_BYTES or len(expected) != hashlib.sha256().digest_size:
