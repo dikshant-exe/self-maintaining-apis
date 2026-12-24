@@ -32,3 +32,42 @@
 .logout-button[hidden],.login-error[hidden]{display:none!important}
 
 .legacy-login{margin:14px 0;color:var(--muted);font-size:11px}.legacy-login summary{cursor:pointer;color:#a8bfba;margin-bottom:10px}.legacy-login label{display:block;margin:9px 0 6px;color:#b5c7c3;font-size:10px}.legacy-login input{width:100%;height:39px;border:1px solid var(--border);border-radius:7px;background:#101b22;color:var(--text);padding:0 11px}.login-card form>label{display:block;margin:13px 0 6px;color:#b5c7c3;font-size:10px}.login-card form>input{width:100%;height:42px;border:1px solid var(--border);border-radius:7px;background:#101b22;color:var(--text);padding:0 11px;outline:none}.login-card form>input:focus,.legacy-login input:focus{border-color:#5c9886;box-shadow:0 0 0 3px #7de3c21a}.account-create-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:end;margin:16px 0 20px}.account-create-form label{display:grid;gap:6px;color:#aebfbd;font-size:10px}.account-create-form input,.account-create-form select,.account-row select,.account-row input{height:35px;min-width:0;border:1px solid var(--border);border-radius:7px;background:#101b22;color:var(--text);padding:0 9px;font-size:11px}.account-list{display:grid}.account-row{display:grid;grid-template-columns:minmax(0,1fr) 105px minmax(160px,.8fr) auto auto;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--border-soft)}.account-row>div{display:grid;gap:4px}.account-row strong{font-size:11px}.account-row small{font-size:9px;color:var(--muted)}.admin-users-panel{grid-column:1/-1}.admin-users-panel .note-copy{margin:8px 0;color:var(--muted);font-size:11px;line-height:1.5}@media(max-width:760px){.account-create-form{grid-template-columns:1fr 1fr}.account-create-form button{grid-column:1/-1}.account-row{grid-template-columns:minmax(0,1fr) 95px minmax(130px,1fr) auto auto}.admin-users-panel{grid-column:auto}}
+
+/* Workspace overview: operational hierarchy, not a stack of decorative dashboard cards. */
+.overview-meta{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin:0 0 17px;color:var(--muted);font-size:11px}
+.overview-meta>span:first-child{color:var(--text)}
+.overview-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border:1px solid var(--border);border-radius:8px;background:var(--surface);margin-bottom:17px}
+.overview-stats>div{min-width:0;padding:13px 15px;border-right:1px solid var(--border)}
+.overview-stats>div:last-child{border-right:0}
+.overview-stats span{display:block;color:var(--muted);font-size:10px;margin-bottom:7px}
+.overview-stats strong{display:block;font:600 18px ui-sans-serif,system-ui,sans-serif;letter-spacing:-.4px;color:var(--text);white-space:nowrap}
+.overview-stats .value-warning{color:var(--amber)}
+.overview-layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(270px,.85fr);gap:15px;align-items:start}
+.overview-primary,.overview-aside{display:grid;gap:15px;min-width:0}
+.overview-service-panel{margin:0}
+.overview-service-panel .service-table th{padding-top:10px;padding-bottom:10px}
+.overview-service-panel .service-table td{padding-top:12px;padding-bottom:12px}
+.overview-service-panel .service-table td:first-child{font-weight:600}
+.overview-service-panel .table-row-button:hover .service-name-text{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.overview-traffic-panel{min-width:0}
+.overview-traffic-panel .chart-area{padding-top:0}
+.overview-traffic-panel .activity-chart{height:150px}
+.attention-panel .signal-list{padding-bottom:5px}
+.attention-panel .signal-row{padding:13px 0}
+.overview-context-panel .panel-heading{padding-bottom:8px}
+.context-list{padding:0 17px}
+.context-list>div{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid var(--border-soft);font-size:10px}
+.context-list span{color:var(--muted)}
+.context-list strong{font-size:10px;font-weight:550;text-align:right}
+.context-note{margin:8px 17px 16px;padding-top:12px;border-top:1px solid var(--border-soft);color:var(--muted);font-size:10px;line-height:1.6}
+.overview-layout .panel{border-radius:7px}
+.overview-layout .panel-heading{padding:15px 16px 11px}
+.overview-layout .panel-title{font-size:12px}
+.overview-layout .panel-subtitle{font-size:10px}
+.overview-layout .service-table th{font-size:9px}
+.overview-layout .service-table td{font-size:10px}
+.overview-layout .health-pill{font-size:9px}
+.overview-layout .panel-footer{font-size:9px}
+@media(max-width:1120px){.overview-layout{grid-template-columns:minmax(0,1fr)}.overview-aside{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.overview-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.overview-stats>div:nth-child(3){border-right:0}.overview-stats>div:nth-child(-n+3){border-bottom:1px solid var(--border)}.overview-aside{grid-template-columns:1fr}.overview-meta{gap:10px}.overview-service-panel .table-wrap{overflow-x:auto}.overview-service-panel .service-table{min-width:650px}}
+@media(max-width:420px){.overview-stats>div{padding:11px 10px}.overview-stats strong{font-size:16px}.overview-stats span{font-size:9px}}
