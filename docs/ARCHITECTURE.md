@@ -22,7 +22,7 @@ The current code is deliberately smaller:
 - A deterministic detector evaluates the latest five-minute window.
 - Service status is healthy, degraded or insufficient_data.
 - Incidents open, update and resolve based on 5xx error-rate and p95-latency thresholds.
-- Recommendations are advisory. The dry-run endpoint writes a simulated action record and performs no external side effect.
+- Recommendations are advisory. The dry-run endpoint evaluates a deterministic policy, verifies the incident remains open in the insert transaction, persists preconditions/postconditions and performs no external side effect.
 
 ## Service boundaries for later phases
 
@@ -48,12 +48,12 @@ The current code is deliberately smaller:
 ## Initial data model
 - events: event ID, service, route template, method, status code, latency and timestamp.
 - incidents: service, signal type, severity, status, evidence and lifecycle timestamps.
-- action_dry_runs: incident, action name, simulation status and timestamp.
+- action_dry_runs: incident, allowlisted action, simulation status, idempotency key, policy version, preconditions, postconditions and optional requesting user ID.
 - operator_users: case-insensitive username, PBKDF2 password hash, admin/operator/viewer role and active state.
 - operator_sessions: hashed opaque session token, credential fingerprint, expiry and optional operator user ID for account-bound sessions.
 - operator_login_attempts: keyed client fingerprint, time window and failed-attempt counter.
 - ingest_usage: per-service fixed-minute request and event quota counters.
-- SQLite `PRAGMA user_version`: current schema version 6. Ordered migrations add dependency spans, operator sessions, login throttling, operator accounts and account-bound sessions while preserving existing telemetry and legacy sessions.
+- SQLite `PRAGMA user_version`: current schema version 7. Ordered migrations add dependency spans, operator sessions, login throttling, operator accounts, account-bound sessions and policy-audited idempotent simulations while preserving existing telemetry and legacy sessions.
 
 Future entities may include users, service registrations, API contracts, SLOs, deployments, traces, runbooks, policies, approvals, action attempts and audit events.
 
