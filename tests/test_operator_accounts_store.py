@@ -111,7 +111,7 @@ def test_schema_v5_upgrade_adds_user_binding_without_losing_legacy_sessions(tmp_
         db.execute("PRAGMA user_version = 5")
 
     upgraded = Store(database_path)
-    assert upgraded.schema_version() == 6
+    assert upgraded.schema_version() == 7
     with upgraded.connect() as db:
         columns = {row["name"] for row in db.execute("PRAGMA table_info(operator_sessions)")}
         row = db.execute(
