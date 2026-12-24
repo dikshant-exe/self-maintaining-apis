@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from api_steward.auth_security import hash_password, verify_password
 from api_steward.detector import Detector
 from api_steward.models import (
     DependencySpan,
@@ -38,6 +39,12 @@ from api_steward.store import RouteCardinalityExceeded, Store
 
 settings.ensure_data_directory()
 store = Store(settings.database_path)
+if settings.bootstrap_admin_username and settings.bootstrap_admin_password:
+    store.ensure_bootstrap_admin(
+        settings.bootstrap_admin_username,
+        hash_password(settings.bootstrap_admin_password),
+        datetime.now(timezone.utc),
+    )
 detector = Detector(store, settings)
 logger = logging.getLogger("api_steward.retention")
 
@@ -159,6 +166,7 @@ def _authorize_service(service: str, authenticated_service: str | None) -> None:
 
 
 OPERATOR_SESSION_COOKIE = "api_steward_session"
+ACCOUNT_SESSION_FINGERPRINT = hashlib.sha256(b"api-steward-account-session-v1").hexdigest()
 
 
 def _operator_session_hash(request: Request) -> str | None:
@@ -169,8 +177,13 @@ def _operator_session_hash(request: Request) -> str | None:
 
 
 def _csrf_token_for_session(session_token: str) -> str:
+    csrf_secret = (
+        settings.operator_access_token
+        or settings.bootstrap_admin_password
+        or "api-steward-session-csrf-v1"
+    )
     return hmac.new(
-        settings.operator_access_token.encode("ascii"),
+        csrf_secret.encode("utf-8"),
         session_token.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
@@ -178,33 +191,47 @@ def _csrf_token_for_session(session_token: str) -> str:
 
 def _operator_csrf_token(request: Request) -> str | None:
     session_token = request.cookies.get(OPERATOR_SESSION_COOKIE)
-    if not session_token or not settings.operator_access_token:
+    if not session_token:
         return None
     return _csrf_token_for_session(session_token)
 
 
 def _active_operator_session(request: Request) -> Any | None:
-    if not settings.operator_access_token:
-        return None
     session_hash = _operator_session_hash(request)
     if session_hash is None:
         return None
-    credential_fingerprint = hashlib.sha256(
-        settings.operator_access_token.encode("ascii")
-    ).hexdigest()
-    return store.get_operator_session(
+    now = datetime.now(timezone.utc)
+    account_session = store.get_operator_session(
         session_hash,
-        credential_fingerprint,
-        datetime.now(timezone.utc),
+        ACCOUNT_SESSION_FINGERPRINT,
+        now,
     )
+    if account_session is not None:
+        user = store.get_operator_user_by_id(int(account_session["user_id"])) if account_session["user_id"] else None
+        if user is None or not bool(user["is_active"]):
+            store.revoke_operator_session(session_hash)
+            return None
+        return {
+            "expires_at": account_session["expires_at"],
+            "user_id": int(user["id"]),
+            "username": user["username"],
+            "role": user["role"],
+        }
+    if not settings.operator_access_token:
+        return None
+    legacy_fingerprint = hashlib.sha256(settings.operator_access_token.encode("ascii")).hexdigest()
+    legacy_session = store.get_operator_session(session_hash, legacy_fingerprint, now)
+    if legacy_session is None:
+        return None
+    return {"expires_at": legacy_session["expires_at"], "user_id": None, "role": "admin", "username": "legacy"}
 
 
 def require_operator_session(request: Request) -> None:
     """Fail closed for every operator read or control-plane action."""
-    if not settings.operator_access_token:
+    if not settings.operator_access_token and not store.list_operator_users(limit=1):
         raise HTTPException(
             status_code=503,
-            detail="Operator authentication is not configured; set API_STEWARD_OPERATOR_ACCESS_TOKEN",
+            detail="Operator authentication is not configured; set bootstrap administrator credentials",
         )
     if _active_operator_session(request) is None:
         raise HTTPException(
@@ -225,17 +252,36 @@ def operator_login(
     request: Request,
     response: Response,
 ) -> dict[str, Any]:
-    """Exchange the environment-held operator secret for a short-lived browser session."""
-    expected = settings.operator_access_token
-    if not expected:
-        raise HTTPException(
-            status_code=503,
-            detail="Operator authentication is not configured",
+    """Exchange account credentials (or the temporary shared secret) for a browser session."""
+    user_id: int | None = None
+    if payload.username is not None and payload.password is not None:
+        user = store.get_operator_user(payload.username)
+        credential_valid = bool(
+            user is not None
+            and bool(user["is_active"])
+            and verify_password(payload.password, user["password_hash"])
         )
-    credential_valid = hmac.compare_digest(payload.access_token, expected)
+        user_id = int(user["id"]) if credential_valid and user is not None else None
+        session_fingerprint = ACCOUNT_SESSION_FINGERPRINT
+        rate_limit_key = (
+            settings.operator_access_token
+            or settings.bootstrap_admin_password
+            or "api-steward-login-rate-limit-v1"
+        )
+    else:
+        expected = settings.operator_access_token
+        if not expected:
+            raise HTTPException(status_code=503, detail="Legacy operator login is not configured")
+        credential_valid = bool(
+            payload.access_token is not None
+            and hmac.compare_digest(payload.access_token, expected)
+        )
+        session_fingerprint = hashlib.sha256(expected.encode("ascii")).hexdigest()
+        rate_limit_key = expected
+
     client_address = request.client.host if request.client is not None else "unknown"
     client_fingerprint = hmac.new(
-        expected.encode("ascii"),
+        rate_limit_key.encode("utf-8"),
         client_address.encode("utf-8", errors="replace"),
         hashlib.sha256,
     ).hexdigest()
@@ -253,21 +299,18 @@ def operator_login(
             headers={"Retry-After": str(retry_after)},
         )
     if not credential_valid:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid operator credential",
-        )
+        raise HTTPException(status_code=401, detail="Invalid username or password")
 
     now = datetime.now(timezone.utc)
     session_token = secrets.token_urlsafe(32)
     session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
     expires_at = now + timedelta(seconds=settings.operator_session_ttl_seconds)
-    credential_fingerprint = hashlib.sha256(expected.encode("ascii")).hexdigest()
     store.create_operator_session(
         session_hash,
-        credential_fingerprint,
+        session_fingerprint,
         now,
         expires_at,
+        user_id=user_id,
     )
     response.set_cookie(
         key=OPERATOR_SESSION_COOKIE,
@@ -296,6 +339,11 @@ def operator_session_status(request: Request, response: Response) -> dict[str, A
         "authenticated": session is not None,
         "expires_at": session["expires_at"] if session is not None else None,
         "csrf_token": _operator_csrf_token(request) if session is not None else None,
+        "user": (
+            {"id": session["user_id"], "username": session["username"], "role": session["role"]}
+            if session is not None and session["user_id"] is not None
+            else None
+        ),
     }
 
 
