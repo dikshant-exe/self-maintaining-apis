@@ -28,7 +28,11 @@ def evaluate_simulation(incident: Mapping[str, Any], action_name: str) -> Policy
     """Evaluate a bounded simulation; this policy never authorizes live execution."""
     if action_name not in ALLOWED_SIMULATIONS:
         raise PolicyDenied("Only the notify_owner simulation is allowlisted")
-    if incident.get("status") != "open":
+    try:
+        incident_status = incident["status"]
+    except (KeyError, IndexError, TypeError):
+        incident_status = None
+    if incident_status != "open":
         raise PolicyDenied("A simulation requires an open incident")
 
     return PolicyDecision(
