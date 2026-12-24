@@ -22,6 +22,9 @@ exporters:
     encoding: json
     compression: none
     timeout: 10s
+    headers:
+      Authorization: "Bearer replace-with-the-service-token-configured-in-api-steward"
+
 
 service:
   pipelines:

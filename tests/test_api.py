@@ -133,7 +133,11 @@ def test_otlp_json_ingestion_maps_server_spans_and_ignores_client_spans(client):
             ]}],
         }],
     }
-    response = client.post("/v1/otlp/v1/traces", json=payload)
+    response = client.post(
+        "/v1/otlp/v1/traces",
+        json=payload,
+        headers={"Authorization": "Bearer orders-test-token-0123456789abcdef-012345"},
+    )
     assert response.status_code == 200
     assert response.json() == {}
     events = client.get("/v1/events?service=orders-api").json()
@@ -182,7 +186,11 @@ def test_future_within_clock_skew_is_accepted_but_not_counted_in_current_windows
     payload = event_payload(901)
     payload["service"] = "future-clock-api"
     payload["observed_at"] = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
-    response = client.post("/v1/events", json=payload)
+    response = client.post(
+        "/v1/events",
+        json=payload,
+        headers={"Authorization": "Bearer future-clock-test-token-0123456789abcdef"},
+    )
     assert response.status_code == 202
 
     overview = client.get("/v1/overview?window_hours=24").json()
@@ -199,8 +207,9 @@ def test_slo_and_route_summaries_exclude_future_clock_skew(client):
     future = {**current, "event_id": "future-clock-event", "observed_at": (
         datetime.now(timezone.utc) + timedelta(minutes=1)
     ).isoformat()}
-    assert client.post("/v1/events", json=current).status_code == 202
-    assert client.post("/v1/events", json=future).status_code == 202
+    clock_headers = {"Authorization": "Bearer clock-api-test-token-0123456789abcdef-012345"}
+    assert client.post("/v1/events", json=current, headers=clock_headers).status_code == 202
+    assert client.post("/v1/events", json=future, headers=clock_headers).status_code == 202
 
     slo = client.get("/v1/services/clock-api/slo").json()
     routes = client.get("/v1/services/clock-api/routes?window_hours=24").json()
@@ -230,3 +239,138 @@ def test_otlp_receiver_rejects_non_array_resource_spans(client):
     response = client.post("/v1/otlp/v1/traces", json={"resourceSpans": {"invalid": True}})
     assert response.status_code == 400
     assert response.json()["detail"] == "OTLP resourceSpans must be an array"
+
+
+
+def test_ingestion_requires_a_valid_bearer_token(client):
+    payload = event_payload(700)
+    missing = client.post(
+        "/v1/events",
+        json=payload,
+        headers={"Authorization": ""},
+    )
+    invalid = client.post(
+        "/v1/events",
+        json=payload,
+        headers={"Authorization": "Bearer invalid-token"},
+    )
+    assert missing.status_code == 401
+    assert invalid.status_code == 401
+    assert missing.headers["www-authenticate"] == "Bearer"
+
+
+def test_ingest_token_cannot_write_as_another_service(client):
+    payload = event_payload(701)
+    payload["service"] = "orders-api"
+    response = client.post("/v1/events", json=payload)
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Credential is not authorized for this service"
+
+
+def test_batch_ingestion_rejects_mixed_service_payloads(client):
+    first = event_payload(702)
+    second = {**event_payload(703), "service": "orders-api"}
+    response = client.post("/v1/events/batch", json={"events": [first, second]})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "A batch may contain events for exactly one service"
+
+
+def test_otlp_credential_is_bound_to_resource_service_name(client):
+    from datetime import timedelta
+
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(milliseconds=50)
+    payload = {
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [{"key": "service.name", "value": {"stringValue": "orders-api"}}]
+            },
+            "scopeSpans": [{"spans": [{
+                "traceId": "0af7651916cd43dd8448eb211c80319d",
+                "spanId": "b7ad6b7169203333",
+                "kind": "SPAN_KIND_SERVER",
+                "startTimeUnixNano": str(int(start.timestamp() * 1_000_000_000)),
+                "endTimeUnixNano": str(int(end.timestamp() * 1_000_000_000)),
+                "attributes": [
+                    {"key": "http.request.method", "value": {"stringValue": "GET"}},
+                    {"key": "http.response.status_code", "value": {"intValue": "200"}},
+                    {"key": "http.route", "value": {"stringValue": "/v1/orders"}},
+                ],
+            }]}],
+        }],
+    }
+    response = client.post(
+        "/v1/otlp/v1/traces",
+        json=payload,
+        headers={"Authorization": "Bearer checkout-test-token-0123456789abcdef-012345"},
+    )
+    assert response.status_code == 403
+
+
+def test_event_quota_returns_429_without_persisting_over_limit_batch(client, monkeypatch):
+    from dataclasses import replace
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, max_ingest_events_per_minute=10),
+    )
+    events = [event_payload(800 + index) for index in range(10)]
+    accepted = client.post("/v1/events/batch", json={"events": events})
+    assert accepted.status_code == 202
+    rejected = client.post("/v1/events", json=event_payload(811))
+    assert rejected.status_code == 429
+    assert "retry-after" in rejected.headers
+    assert len(client.get("/v1/events?service=checkout-api&limit=100").json()) == 10
+
+
+def test_request_quota_limits_repeated_ingest_calls(client, monkeypatch):
+    from dataclasses import replace
+
+    config = __import__("api_steward.main", fromlist=["settings"]).settings
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(config, max_ingest_requests_per_minute=1),
+    )
+    first = client.post("/v1/events", json=event_payload(820))
+    second = client.post("/v1/events", json=event_payload(821))
+    assert first.status_code == 202
+    assert second.status_code == 429
+
+
+
+def test_otlp_parser_caps_processed_spans_and_reports_received_count():
+    from datetime import timedelta
+
+    from api_steward.otlp import parse_otlp_traces
+
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(milliseconds=25)
+    start_ns = str(int(start.timestamp() * 1_000_000_000))
+    end_ns = str(int(end.timestamp() * 1_000_000_000))
+    spans = [
+        {
+            "traceId": "0af7651916cd43dd8448eb211c80319c",
+            "spanId": f"{index:016x}",
+            "kind": "SPAN_KIND_SERVER",
+            "startTimeUnixNano": start_ns,
+            "endTimeUnixNano": end_ns,
+            "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "GET"}},
+                {"key": "http.response.status_code", "value": {"intValue": "200"}},
+                {"key": "http.route", "value": {"stringValue": "/health"}},
+            ],
+        }
+        for index in range(5001)
+    ]
+    parsed = parse_otlp_traces({
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [{"key": "service.name", "value": {"stringValue": "bounded-api"}}]
+            },
+            "scopeSpans": [{"spans": spans}],
+        }]
+    })
+    assert len(parsed.events) == 5000
+    assert parsed.received_spans == 5001
+    assert parsed.rejected_spans == 1

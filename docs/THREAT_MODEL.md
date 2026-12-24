@@ -41,11 +41,19 @@
 ## OTLP ingestion risks and current controls
 | Threat | Risk | Current handling / remaining work |
 |---|---|---|
-| Oversized OTLP export | Memory/CPU exhaustion | Request body cap via MAX_OTLP_BODY_BYTES; bounded parser (5,000 spans/request); add gateway rate limits before shared deployment |
+| Oversized OTLP export | Memory/CPU exhaustion | Request body cap via MAX_OTLP_BODY_BYTES; bounded parser (5,000 spans/request); per-service request/event quota; gateway rate limits still needed before shared deployment |
 | Sensitive span attributes | Credentials or user data enter storage | Strict allowlist; discard headers, query strings, events, exception text and arbitrary attributes |
 | Raw path cardinality | Storage/metrics explosion and possible personal data | Prefer http.route; missing route maps to /__unmatched__; normalized API rejects query strings; add quotas later |
 | Non-server span double counting | Misleading request/error SLIs | Only SERVER spans are mapped; CLIENT spans are ignored |
-| Forged service identity | False attribution and noisy incidents | No authentication in prototype; use private Collector boundary; add ingest credentials before broader exposure |
+| Forged service identity | False attribution and noisy incidents | Service-scoped bearer token mapping, constant-time token comparison and one-service export boundary; rotate tokens and use TLS outside loopback development |
 | Malformed timestamps | False time-window evaluation | Require timezone-aware times and reject too-future or too-old event times |
 
 Body-size limits do not replace authentication, rate limiting or network isolation. The OTLP endpoint must not be exposed publicly.
+
+
+## v0.3 ingestion controls
+- Service-scoped bearer credentials are resolved against an environment-provided service-to-token map. Comparisons use `hmac.compare_digest`; token values are not written to SQLite or exposed by `/v1/config`.
+- A credential grants ingestion only for its configured service. Single-event writes must match that identity; batches and OTLP exports are restricted to one service per request.
+- Per-service fixed one-minute request and event budgets are incremented in one SQLite `BEGIN IMMEDIATE` transaction. A rejected request returns HTTP 429 with `Retry-After` and does not persist the over-limit events.
+- Authentication defaults to required. An empty token map causes ingestion to fail closed with HTTP 503 rather than silently accept unauthenticated events.
+- The quotas are a local single-node first guardrail. They do not replace TLS, reverse-proxy limits, distributed quotas, tenant isolation or credential rotation tooling.

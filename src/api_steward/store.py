@@ -4,7 +4,8 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from api_steward.models import RequestEvent
 
@@ -69,6 +70,16 @@ class Store:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(incident_id) REFERENCES incidents(id)
                 );
+
+                CREATE TABLE IF NOT EXISTS ingest_usage (
+                    service TEXT NOT NULL,
+                    minute_bucket INTEGER NOT NULL,
+                    request_count INTEGER NOT NULL DEFAULT 0,
+                    event_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(service, minute_bucket)
+                );
+                CREATE INDEX IF NOT EXISTS idx_ingest_usage_bucket
+                    ON ingest_usage(minute_bucket);
                 """
             )
 
@@ -115,6 +126,54 @@ class Store:
                 query = "SELECT * FROM events WHERE service = ? AND observed_at >= ? ORDER BY observed_at"
                 params = (service, since.astimezone(timezone.utc).isoformat())
             return list(db.execute(query, params).fetchall())
+
+    def consume_ingest_quota(
+        self,
+        service: str,
+        event_cost: int,
+        now_epoch: int,
+        max_requests_per_minute: int,
+        max_events_per_minute: int,
+    ) -> bool:
+        """Atomically charge one service's fixed one-minute ingestion budget.
+
+        BEGIN IMMEDIATE serializes competing writers so parallel requests cannot
+        race past the configured per-service limit. Failed charges do not increment
+        either counter.
+        """
+        if event_cost < 0:
+            raise ValueError("event_cost cannot be negative")
+        minute_bucket = now_epoch // 60
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT request_count, event_count FROM ingest_usage
+                   WHERE service = ? AND minute_bucket = ?""",
+                (service, minute_bucket),
+            ).fetchone()
+            requests_used = int(row["request_count"]) if row else 0
+            events_used = int(row["event_count"]) if row else 0
+            if (
+                requests_used + 1 > max_requests_per_minute
+                or events_used + event_cost > max_events_per_minute
+            ):
+                return False
+
+            db.execute(
+                """INSERT INTO ingest_usage
+                   (service, minute_bucket, request_count, event_count)
+                   VALUES (?, ?, 1, ?)
+                   ON CONFLICT(service, minute_bucket) DO UPDATE SET
+                     request_count = request_count + 1,
+                     event_count = event_count + excluded.event_count""",
+                (service, minute_bucket, event_cost),
+            )
+            if minute_bucket % 60 == 0:
+                db.execute(
+                    "DELETE FROM ingest_usage WHERE minute_bucket < ?",
+                    (minute_bucket - 24 * 60,),
+                )
+            return True
 
     def get_incident(self, incident_id: int) -> sqlite3.Row | None:
         with self.connect() as db:

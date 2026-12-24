@@ -55,3 +55,11 @@
 - NaN and infinite p95 latency thresholds are rejected.
 
 Still missing: authenticated ingestion, per-service rate/cardinality quotas, retention, migrations, large-volume/soak tests, Collector retry/backpressure validation, trace dependency correlation and any live action adapter. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.
+
+
+## v0.3 ingestion security regressions
+- Missing, malformed and unknown bearer tokens return 401.
+- A valid service token cannot ingest under another service identity (403).
+- Mixed-service batches and OTLP exports are rejected.
+- Event and request quotas return 429 with Retry-After and no partial event insertion.
+- OTLP parser stops constructing normalized events after its 5,000-span cap while reporting the received span total for quota accounting.

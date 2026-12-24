@@ -15,18 +15,29 @@ from api_steward.store import Store
 def client(tmp_path, monkeypatch):
     database_path = str(tmp_path / "test.sqlite3")
     store = Store(database_path)
+    tokens = {
+        "checkout-api": "checkout-test-token-0123456789abcdef-012345",
+        "orders-api": "orders-test-token-0123456789abcdef-012345",
+        "future-clock-api": "future-clock-test-token-0123456789abcdef",
+        "clock-api": "clock-api-test-token-0123456789abcdef-012345",
+    }
     config = Settings(
         database_path=database_path,
         detection_window_seconds=300,
         minimum_samples=10,
         error_rate_threshold=0.2,
         p95_latency_threshold_ms=1000,
+        ingest_auth_required=True,
+        service_ingest_tokens=tokens,
     )
     detector = Detector(store, config)
     monkeypatch.setattr("api_steward.main.store", store)
     monkeypatch.setattr("api_steward.main.detector", detector)
     monkeypatch.setattr("api_steward.main.settings", config)
-    return TestClient(app)
+    return TestClient(
+        app,
+        headers={"Authorization": f"Bearer {tokens['checkout-api']}"},
+    )
 
 
 def event_payload(index: int, *, status_code: int = 200, latency_ms: float = 100.0) -> dict:

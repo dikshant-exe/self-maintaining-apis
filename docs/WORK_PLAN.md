@@ -60,7 +60,7 @@ Deliverables: safe simulator first, then one restricted adapter.
 Deliverables: a simple interface that makes system state and action risk obvious.
 
 ## Immediate next tasks
-1. Add authenticated OTLP/API ingestion with per-service quotas and cardinality controls before any non-local deployment.
+1. Add stronger per-service onboarding, token rotation UI/CLI and route-cardinality controls; the initial bearer authentication and minute quota are now implemented.
 2. Validate the authored Compose stack on a Docker-capable host and automate a smoke test in CI.
 3. Add trace/dependency correlation without persisting sensitive span attributes.
 4. Create a typed policy simulator with preconditions, approval expiry, idempotency, durable audit and verification windows.

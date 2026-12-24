@@ -20,6 +20,9 @@ exporters:
     encoding: json
     compression: none
     timeout: 10s
+    headers:
+      Authorization: "Bearer local-demo-payments-token-change-before-any-network-use"
+
 
 extensions:
   health_check:

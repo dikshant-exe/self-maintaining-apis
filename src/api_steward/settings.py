@@ -1,9 +1,46 @@
 from __future__ import annotations
 
+import json
 import math
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+
+def _environment_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean value")
+
+
+def _load_service_ingest_tokens() -> dict[str, str]:
+    raw = os.getenv("API_STEWARD_SERVICE_INGEST_TOKENS", "{}")
+    try:
+        parsed: Any = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("API_STEWARD_SERVICE_INGEST_TOKENS must be a JSON object") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("API_STEWARD_SERVICE_INGEST_TOKENS must be a JSON object")
+
+    tokens: dict[str, str] = {}
+    for service, token in parsed.items():
+        if not isinstance(service, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", service):
+            raise ValueError("ingest token service names must be valid service identifiers")
+        if not isinstance(token, str) or len(token) < 32 or not token.isascii():
+            raise ValueError("each ingest token must contain at least 32 ASCII characters")
+        tokens[service] = token
+
+    if len(set(tokens.values())) != len(tokens):
+        raise ValueError("each service must use a unique ingest token")
+    return tokens
 
 
 @dataclass(frozen=True)
@@ -16,6 +53,12 @@ class Settings:
     availability_slo: float = float(os.getenv("AVAILABILITY_SLO", "0.999"))
     slo_window_days: int = int(os.getenv("SLO_WINDOW_DAYS", "30"))
     max_otlp_body_bytes: int = int(os.getenv("MAX_OTLP_BODY_BYTES", "2097152"))
+    ingest_auth_required: bool = field(
+        default_factory=lambda: _environment_bool("API_STEWARD_INGEST_AUTH_REQUIRED", True)
+    )
+    service_ingest_tokens: dict[str, str] = field(default_factory=_load_service_ingest_tokens)
+    max_ingest_requests_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE", "120"))
+    max_ingest_events_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE", "6000"))
 
     def __post_init__(self) -> None:
         if self.detection_window_seconds < 1:
@@ -32,6 +75,17 @@ class Settings:
             raise ValueError("SLO_WINDOW_DAYS must be between 1 and 90")
         if not 1024 <= self.max_otlp_body_bytes <= 50 * 1024 * 1024:
             raise ValueError("MAX_OTLP_BODY_BYTES must be between 1 KiB and 50 MiB")
+        if not 1 <= self.max_ingest_requests_per_minute <= 100_000:
+            raise ValueError("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE must be between 1 and 100000")
+        if not 1 <= self.max_ingest_events_per_minute <= 1_000_000:
+            raise ValueError("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE must be between 1 and 1000000")
+        for service, token in self.service_ingest_tokens.items():
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", service):
+                raise ValueError("ingest token service names must be valid service identifiers")
+            if len(token) < 32 or not token.isascii():
+                raise ValueError("each ingest token must contain at least 32 ASCII characters")
+        if len(set(self.service_ingest_tokens.values())) != len(self.service_ingest_tokens):
+            raise ValueError("each service must use a unique ingest token")
 
     def ensure_data_directory(self) -> None:
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)

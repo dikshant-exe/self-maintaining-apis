@@ -1,6 +1,21 @@
 # OpenTelemetry setup: trace ingestion
 
-API Steward accepts OpenTelemetry Protocol (OTLP) HTTP JSON trace exports at POST /v1/otlp/v1/traces. The receiver maps HTTP SERVER spans into normalized request events.
+API Steward accepts one service's OpenTelemetry Protocol (OTLP) HTTP JSON trace export at POST /v1/otlp/v1/traces. The receiver maps HTTP SERVER spans into normalized request events.
+
+Ingestion authentication is required by default. Configure a unique, random bearer token for each service using `API_STEWARD_SERVICE_INGEST_TOKENS`, a JSON object mapping service.name to token. Tokens must contain at least 32 ASCII characters. The configured service identity is derived from the credential; a client cannot use one service's token to write events for another service.
+
+Example environment configuration:
+
+```text
+API_STEWARD_INGEST_AUTH_REQUIRED=true
+API_STEWARD_SERVICE_INGEST_TOKENS={"orders-api":"<random-token-at-least-32-characters>"}
+API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE=120
+API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE=6000
+```
+
+Generate a fresh token with a cryptographically secure random generator. Do not reuse the repository's local Compose demo token outside loopback-only development. Rotate a service token by updating the environment mapping and restarting the control plane/Collector. Tokens are not written to the database or returned by configuration endpoints.
+
+Each single-event, batch or OTLP ingest request must use `Authorization: Bearer <service-token>`. A batch must contain one service only. An OTLP export must contain one resource service only. These boundaries keep a credential scoped to one service.
 
 Required resource identity: service.name.
 Useful span attributes: http.request.method, http.response.status_code and http.route. If http.route is absent, events are grouped under /__unmatched__ rather than storing a raw URL that may contain identifiers.
@@ -44,4 +59,4 @@ The Prometheus-compatible /metrics endpoint exposes windowed gauges for requests
 - JSON encoding is required on the Collector-to-API-Steward hop; binary protobuf is not implemented.
 - Only HTTP server spans with a usable status are converted to request events.
 - Span-to-span dependency correlation and distributed trace storage are not implemented.
-- The receiver is not authenticated. Keep it on a trusted local network; do not expose it to the public internet.
+- The receiver enforces service-scoped bearer credentials and fixed one-minute per-service request/event quotas. It still has no user-facing tenant model, credential management UI, TLS termination or distributed rate-limit store. Keep it behind a trusted private network or TLS-terminating reverse proxy; do not expose it directly to the public internet. The fixed-window quota can permit a burst at a minute boundary and is a first self-hosted guardrail, not a distributed abuse-control system.

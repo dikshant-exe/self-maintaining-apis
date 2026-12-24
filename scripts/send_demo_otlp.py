@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -61,14 +62,24 @@ def main() -> int:
     )
     parser.add_argument("--service", default="payments-api", help="OTel service.name value")
     parser.add_argument("--count", type=int, default=15, choices=range(10, 501))
+    parser.add_argument(
+        "--token",
+        default=os.getenv("API_STEWARD_INGEST_TOKEN"),
+        help="service-scoped bearer token (or set API_STEWARD_INGEST_TOKEN)",
+    )
     args = parser.parse_args()
+    if not args.token:
+        parser.error("a service-scoped token is required via --token or API_STEWARD_INGEST_TOKEN")
 
     payload = build_payload(args.service, args.count)
     encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         args.url,
         data=encoded,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {args.token}",
+        },
         method="POST",
     )
     try:

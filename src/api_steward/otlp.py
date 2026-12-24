@@ -9,10 +9,19 @@ from api_steward.models import RequestEvent
 
 
 class OtlpParseResult:
-    def __init__(self, events: list[RequestEvent], rejected_spans: int, ignored_spans: int) -> None:
+    def __init__(
+        self,
+        events: list[RequestEvent],
+        rejected_spans: int,
+        ignored_spans: int,
+        received_spans: int = 0,
+        service_names: set[str] | None = None,
+    ) -> None:
         self.events = events
         self.rejected_spans = rejected_spans
         self.ignored_spans = ignored_spans
+        self.received_spans = received_spans
+        self.service_names = service_names or set()
 
 
 def _attribute_map(attributes: Any) -> dict[str, Any]:
@@ -65,6 +74,8 @@ def parse_otlp_traces(payload: dict[str, Any], max_spans: int = 5000) -> OtlpPar
     rejected = 0
     ignored = 0
     seen = 0
+    received_spans = 0
+    service_names: set[str] = set()
 
     for resource_span in resource_spans:
         if not isinstance(resource_span, dict):
@@ -72,6 +83,8 @@ def parse_otlp_traces(payload: dict[str, Any], max_spans: int = 5000) -> OtlpPar
         resource = resource_span.get("resource")
         resource_attributes = _attribute_map(resource.get("attributes") if isinstance(resource, dict) else [])
         service = resource_attributes.get("service.name")
+        if isinstance(service, str):
+            service_names.add(service)
         scopes = resource_span.get("scopeSpans", [])
         if not isinstance(scopes, list):
             continue
@@ -81,11 +94,15 @@ def parse_otlp_traces(payload: dict[str, Any], max_spans: int = 5000) -> OtlpPar
             spans = scope.get("spans", [])
             if not isinstance(spans, list):
                 continue
-            for span in spans:
+            received_spans += len(spans)
+            if seen >= max_spans:
+                rejected += len(spans)
+                continue
+            for span_index, span in enumerate(spans):
+                if seen >= max_spans:
+                    rejected += len(spans) - span_index
+                    break
                 seen += 1
-                if seen > max_spans:
-                    rejected += 1
-                    continue
                 if not isinstance(span, dict):
                     rejected += 1
                     continue
@@ -133,4 +150,4 @@ def parse_otlp_traces(payload: dict[str, Any], max_spans: int = 5000) -> OtlpPar
                 except (ValidationError, ValueError):
                     rejected += 1
 
-    return OtlpParseResult(events, rejected, ignored)
+    return OtlpParseResult(events, rejected, ignored, received_spans=received_spans, service_names=service_names)

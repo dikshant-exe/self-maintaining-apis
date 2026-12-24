@@ -5,6 +5,11 @@ services:
       dockerfile: Dockerfile
     environment:
       API_STEWARD_DB: /data/api-steward.sqlite3
+      API_STEWARD_INGEST_AUTH_REQUIRED: "true"
+      API_STEWARD_SERVICE_INGEST_TOKENS: '{"payments-api":"local-demo-payments-token-change-before-any-network-use"}'
+      API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE: "120"
+      API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE: "6000"
+
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -54,6 +56,72 @@ app.add_middleware(
 )
 
 
+
+def _authenticated_service(authorization: str | None) -> str | None:
+    """Resolve a bearer token to its one configured service identity.
+
+    Token matching uses hmac.compare_digest. No token is stored in the database
+    or returned by any configuration endpoint.
+    """
+    if not settings.ingest_auth_required:
+        return None
+    if not settings.service_ingest_tokens:
+        raise HTTPException(
+            status_code=503,
+            detail="Ingestion authentication is required but no service tokens are configured",
+        )
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail="A valid bearer credential is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    candidate = authorization[7:].strip()
+    if not candidate:
+        raise HTTPException(
+            status_code=401,
+            detail="A valid bearer credential is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    matched_service: str | None = None
+    for service_name, expected_token in settings.service_ingest_tokens.items():
+        if hmac.compare_digest(candidate, expected_token):
+            matched_service = service_name
+    if matched_service is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid ingestion credential",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return matched_service
+
+
+def _authorize_service(service: str, authenticated_service: str | None) -> None:
+    if authenticated_service is not None and authenticated_service != service:
+        raise HTTPException(
+            status_code=403,
+            detail="Credential is not authorized for this service",
+        )
+
+
+def _enforce_ingest_quota(service: str, event_cost: int) -> None:
+    allowed = store.consume_ingest_quota(
+        service=service,
+        event_cost=event_cost,
+        now_epoch=int(time.time()),
+        max_requests_per_minute=settings.max_ingest_requests_per_minute,
+        max_events_per_minute=settings.max_ingest_events_per_minute,
+    )
+    if not allowed:
+        seconds_until_reset = 60 - (int(time.time()) % 60)
+        raise HTTPException(
+            status_code=429,
+            detail="Service ingestion quota exceeded; retry after the current minute window",
+            headers={"Retry-After": str(seconds_until_reset)},
+        )
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     """Liveness: process is responding. Does not imply the database is ready."""
@@ -79,7 +147,13 @@ def _evaluate_services(service_names: set[str]) -> int:
 
 
 @app.post("/v1/events", response_model=EventAccepted, status_code=202)
-def ingest_event(event: RequestEvent) -> EventAccepted:
+def ingest_event(
+    event: RequestEvent,
+    authorization: str | None = Header(default=None),
+) -> EventAccepted:
+    authenticated_service = _authenticated_service(authorization)
+    _authorize_service(event.service, authenticated_service)
+    _enforce_ingest_quota(event.service, event_cost=1)
     inserted = store.insert_event(event)
     evaluation = detector.evaluate(event.service, now=datetime.now(timezone.utc))
     return EventAccepted(
@@ -91,9 +165,21 @@ def ingest_event(event: RequestEvent) -> EventAccepted:
 
 
 @app.post("/v1/events/batch", response_model=EventBatchAccepted, status_code=202)
-def ingest_event_batch(batch: EventBatch) -> EventBatchAccepted:
-    inserted = store.insert_events(batch.events)
+def ingest_event_batch(
+    batch: EventBatch,
+    authorization: str | None = Header(default=None),
+) -> EventBatchAccepted:
     services = {event.service for event in batch.events}
+    if len(services) != 1:
+        raise HTTPException(
+            status_code=400,
+            detail="A batch may contain events for exactly one service",
+        )
+    service = next(iter(services))
+    authenticated_service = _authenticated_service(authorization)
+    _authorize_service(service, authenticated_service)
+    _enforce_ingest_quota(service, event_cost=len(batch.events))
+    inserted = store.insert_events(batch.events)
     active_incidents = _evaluate_services(services)
     return EventBatchAccepted(
         accepted=inserted,
@@ -103,12 +189,17 @@ def ingest_event_batch(batch: EventBatch) -> EventBatchAccepted:
 
 
 @app.post("/v1/otlp/v1/traces", status_code=200)
-async def ingest_otlp_traces(request: Request) -> dict[str, Any]:
-    """Accept OTLP/HTTP JSON trace exports from an OpenTelemetry Collector.
+async def ingest_otlp_traces(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Accept one service's OTLP/HTTP JSON trace export from an OpenTelemetry Collector.
 
-    The receiver intentionally maps SERVER spans only and retains a strict
-    attribute allowlist. Configure the Collector exporter with encoding: json.
+    The receiver maps SERVER spans only and retains a strict attribute allowlist.
+    Configure the Collector exporter with encoding: json and a service-scoped
+    bearer token. One resource service per export keeps authorization unambiguous.
     """
+    authenticated_service = _authenticated_service(authorization)
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -133,9 +224,23 @@ async def ingest_otlp_traces(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="OTLP resourceSpans must be an array")
 
     parsed = parse_otlp_traces(payload)
-    inserted = store.insert_events(parsed.events)
-    services = {event.service for event in parsed.events}
-    _evaluate_services(services)
+    services = parsed.service_names | {event.service for event in parsed.events}
+    if len(services) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail="An OTLP export may contain spans for exactly one service",
+        )
+    service = next(iter(services), authenticated_service)
+    if parsed.received_spans and service is None:
+        raise HTTPException(
+            status_code=400,
+            detail="OTLP resource is missing a valid service.name attribute",
+        )
+    if service is not None:
+        _authorize_service(service, authenticated_service)
+        _enforce_ingest_quota(service, event_cost=max(1, parsed.received_spans))
+    store.insert_events(parsed.events)
+    _evaluate_services({event.service for event in parsed.events})
     # Keep the response compatible with the OTLP ExportTraceServiceResponse schema.
     # Client spans are intentionally ignored, not rejected, because they are outside
     # this receiver's server-request SLI scope.
@@ -417,8 +522,11 @@ def read_configuration() -> dict[str, Any]:
         "availability_slo": settings.availability_slo,
         "slo_window_days": settings.slo_window_days,
         "max_otlp_body_bytes": settings.max_otlp_body_bytes,
+        "ingest_authentication_required": settings.ingest_auth_required,
+        "configured_service_credentials": len(settings.service_ingest_tokens),
+        "max_ingest_requests_per_minute": settings.max_ingest_requests_per_minute,
+        "max_ingest_events_per_minute": settings.max_ingest_events_per_minute,
         "live_actions_enabled": False,
-        "authentication_enabled": False,
     }
 
 

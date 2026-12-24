@@ -10,7 +10,9 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 
 - FastAPI control plane with liveness and database-readiness endpoints.
 - SQLite persistence in WAL mode for normalized events, incidents and dry-run records.
-- Single-event and batched event ingestion with idempotency.
+- Single-event and single-service batched event ingestion with idempotency.
+- Service-scoped bearer credentials with constant-time token comparisons.
+- Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
 - OTLP/HTTP JSON ingestion for HTTP SERVER spans through an OpenTelemetry Collector.
 - Whitelisted telemetry mapping: service identity, route template, HTTP method, response status, span duration and end time.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
@@ -26,9 +28,12 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 Requires Python 3.11 or newer.
 
 1. Create and activate a virtual environment.
-2. Run: python -m pip install -e ".[dev]"
-3. Run: uvicorn api_steward.main:app --reload --app-dir src
-4. Open http://127.0.0.1:8000/ and the API reference at http://127.0.0.1:8000/docs.
+2. Copy `.env.example` to `.env` and replace the placeholder with a cryptographically random token of at least 32 ASCII characters. Keep `.env` out of Git.
+3. Export the environment variables from `.env` in your shell, then run: `python -m pip install -e ".[dev]"`.
+4. Run: `uvicorn api_steward.main:app --reload --app-dir src`.
+5. Open http://127.0.0.1:8000/ and the API reference at http://127.0.0.1:8000/docs.
+
+For local unit tests, the test client uses isolated service credentials. To intentionally run an unauthenticated local-only server, set `API_STEWARD_INGEST_AUTH_REQUIRED=false`; never use that setting on a network-exposed instance.
 
 Run tests with: python -m pytest
 
