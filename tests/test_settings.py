@@ -99,3 +99,9 @@ def test_operator_login_max_failures_rejects_out_of_range_values(value):
 def test_operator_login_window_rejects_out_of_range_values(value):
     with pytest.raises(ValueError, match="OPERATOR_LOGIN_WINDOW_SECONDS"):
         Settings(operator_login_window_seconds=value)
+
+
+
+def test_operator_cookie_secure_setting_can_be_enabled_explicitly():
+    config = Settings(operator_cookie_secure=True)
+    assert config.operator_cookie_secure is True
