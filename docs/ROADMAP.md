@@ -79,7 +79,6 @@ Exit: AI improves investigation speed without changing authorization decisions.
 ## M7 — Hardening and release candidate
 - [x] Multi-user authentication and role-based access: one-time first-admin bootstrap, PBKDF2-SHA256 password login, account-bound sessions, viewer/operator/admin route permissions, admin account management and session revocation tests.
 - [ ] Tenant isolation if hosted/multi-tenant use is validated.
-- [ ] Tenant isolation if hosted/multi-tenant use is validated.
 - [ ] Secrets handling and rotation guidance.
 - [ ] Threat-model review and security testing.
 - [ ] Load, soak, backup/restore and upgrade tests.
