@@ -500,6 +500,7 @@ def test_app_lifespan_runs_retention_cleanup_on_startup(tmp_path, monkeypatch):
         database_path=str(tmp_path / "retention-lifespan.sqlite3"),
         ingest_auth_required=True,
         service_ingest_tokens={"startup-api": "startup-test-token-0123456789abcdef-012345"},
+        slo_window_days=7,
         event_retention_days=7,
         resolved_incident_retention_days=90,
         dry_run_retention_days=180,
