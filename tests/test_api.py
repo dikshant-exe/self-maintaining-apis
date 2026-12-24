@@ -724,7 +724,9 @@ def test_otlp_client_spans_create_redacted_dependency_edges(client):
                     "parentSpanId": server_span_id,
                     "kind": "SPAN_KIND_CLIENT",
                     "startTimeUnixNano": str(int(client_start.timestamp() * 1_000_000_000)),
-                    "endTimeUnixNano": str(int((client_start + timedelta(milliseconds=30)).timestamp() * 1_000_000_000)),
+                    "endTimeUnixNano": str(
+                        int((client_start + timedelta(milliseconds=30)).timestamp() * 1_000_000_000)
+                    ),
                     "status": {"code": 2, "message": "private exception text must not persist"},
                     "attributes": [
                         {"key": "http.request.method", "value": {"stringValue": "POST"}},
@@ -732,7 +734,10 @@ def test_otlp_client_spans_create_redacted_dependency_edges(client):
                         {"key": "server.service.name", "value": {"stringValue": "payments-api"}},
                         {"key": "server.address", "value": {"stringValue": "payments.internal.cluster"}},
                         {"key": "url.full", "value": {"stringValue": "https://payments.internal/charge?customer=private"}},
-                        {"key": "http.request.header.authorization", "value": {"stringValue": "Bearer never-store-this"}},
+                        {
+                            "key": "http.request.header.authorization",
+                            "value": {"stringValue": "Bearer never-store-this"},
+                        },
                         {"key": "db.query.text", "value": {"stringValue": "SELECT * FROM private_customer_table"}},
                     ],
                 },
