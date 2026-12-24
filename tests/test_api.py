@@ -193,7 +193,7 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
     config = client.get("/v1/config").json()
-    assert config["database_schema_version"] == 6
+    assert config["database_schema_version"] == 7
     assert config["max_routes_per_service"] == 500
     dashboard = client.get("/")
     assert dashboard.status_code == 200
@@ -561,7 +561,7 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
     )
     assert store.insert_event(preserved_event)
     with store.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 6
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 7
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
         ).fetchone() is not None
@@ -1432,3 +1432,57 @@ def test_operator_login_fingerprint_table_has_a_hard_capacity_limit(client):
             "SELECT client_fingerprint FROM operator_login_attempts ORDER BY client_fingerprint"
         ).fetchall()
     assert [row["client_fingerprint"] for row in rows] == [first, second]
+
+
+def test_dry_run_rejects_incident_that_is_no_longer_open(client):
+    from api_steward.main import store
+
+    now = datetime.now(timezone.utc)
+    incident_id = store.open_or_update_incident(
+        "checkout-api",
+        "manual_policy_test",
+        "warning",
+        "Manual policy test",
+        {"sample_count": 10},
+        now,
+    )
+    store.resolve_incident(incident_id, now)
+
+    response = client.post(
+        f"/v1/incidents/{incident_id}/actions/dry-run",
+        headers={"Idempotency-Key": "closed-incident-key-0001"},
+    )
+    assert response.status_code == 409
+
+
+def test_dry_run_idempotency_key_cannot_be_reused_for_another_incident(client):
+    from api_steward.main import store
+
+    now = datetime.now(timezone.utc)
+    first_incident = store.open_or_update_incident(
+        "checkout-api",
+        "manual_policy_first",
+        "warning",
+        "First manual policy test",
+        {"sample_count": 10},
+        now,
+    )
+    second_incident = store.open_or_update_incident(
+        "checkout-api",
+        "manual_policy_second",
+        "warning",
+        "Second manual policy test",
+        {"sample_count": 10},
+        now,
+    )
+    key = "cross-incident-key-0001"
+    first = client.post(
+        f"/v1/incidents/{first_incident}/actions/dry-run",
+        headers={"Idempotency-Key": key},
+    )
+    second = client.post(
+        f"/v1/incidents/{second_incident}/actions/dry-run",
+        headers={"Idempotency-Key": key},
+    )
+    assert first.status_code == 202
+    assert second.status_code == 409
