@@ -169,6 +169,7 @@ def _authorize_service(service: str, authenticated_service: str | None) -> None:
 
 OPERATOR_SESSION_COOKIE = "api_steward_session"
 ACCOUNT_SESSION_FINGERPRINT = hashlib.sha256(b"api-steward-account-session-v1").hexdigest()
+ACCOUNT_LOGIN_RATE_LIMIT_KEY = secrets.token_hex(32)
 
 
 def _operator_session_hash(request: Request) -> str | None:
@@ -348,7 +349,7 @@ def operator_login(
         rate_limit_key = (
             settings.operator_access_token
             or settings.bootstrap_admin_password
-            or "api-steward-login-rate-limit-v1"
+            or next(iter(settings.service_ingest_tokens.values()), ACCOUNT_LOGIN_RATE_LIMIT_KEY)
         )
     else:
         expected = settings.operator_access_token
