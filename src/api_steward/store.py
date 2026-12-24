@@ -463,6 +463,17 @@ class Store:
         with self.connect() as db:
             return list(db.execute(query, params).fetchall())
 
+    def list_open_incidents(self, service: str) -> list[sqlite3.Row]:
+        with self.connect() as db:
+            return list(
+                db.execute(
+                    """SELECT * FROM incidents
+                       WHERE service = ? AND status = 'open'
+                       ORDER BY last_seen_at DESC, id DESC""",
+                    (service,),
+                ).fetchall()
+            )
+
     def find_open_incident(self, service: str, kind: str) -> sqlite3.Row | None:
         with self.connect() as db:
             return db.execute(

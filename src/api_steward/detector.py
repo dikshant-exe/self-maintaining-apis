@@ -21,6 +21,79 @@ class Detector:
         self.store = store
         self.config = config
 
+    def evaluate_dependency_signals(
+        self,
+        service: str,
+        since: datetime,
+        current: datetime,
+    ) -> None:
+        """Open/update/resolve dependency error incidents from sampled CLIENT spans.
+
+        A dependency is evaluated only after minimum_samples calls. The detector
+        reuses the configured request 5xx threshold and never describes correlation
+        as proof of causality.
+        """
+        dependency_scan_limit = 5000
+        edges = self.store.dependency_summaries_since(
+            since,
+            until=current,
+            service=service,
+            limit=dependency_scan_limit,
+        )
+        # If the bounded query saturates, some groups may have been omitted.
+        # Do not interpret omitted groups as recovered in that case.
+        dependency_scan_complete = len(edges) < dependency_scan_limit
+        observed_kinds: set[str] = set()
+
+        for edge in edges:
+            kind = (
+                f"dependency_error_rate:{edge['dependency_type']}:"
+                f"{edge['dependency']}:{edge['operation']}"
+            )
+            observed_kinds.add(kind)
+            if int(edge["call_count"]) < self.config.minimum_samples:
+                continue
+
+            error_rate = float(edge["error_rate"])
+            if error_rate >= self.config.error_rate_threshold:
+                severity = "critical" if error_rate >= 0.50 else "warning"
+                self.store.open_or_update_incident(
+                    service,
+                    kind,
+                    severity,
+                    f"Elevated errors on {edge['dependency']} ({edge['operation']})",
+                    {
+                        "evidence_type": "outbound_dependency",
+                        "dependency": edge["dependency"],
+                        "dependency_type": edge["dependency_type"],
+                        "operation": edge["operation"],
+                        "call_count": int(edge["call_count"]),
+                        "error_count": int(edge["error_count"]),
+                        "error_rate": round(error_rate, 4),
+                        "threshold": self.config.error_rate_threshold,
+                        "minimum_samples": self.config.minimum_samples,
+                        "window_seconds": self.config.detection_window_seconds,
+                        "interpretation": (
+                            "Correlated CLIENT-span evidence; this signal does not "
+                            "establish that the dependency caused a service incident."
+                        ),
+                    },
+                    current,
+                    last_seen_at=datetime.fromisoformat(edge["latest_call_at"]),
+                )
+            else:
+                existing = self.store.find_open_incident(service, kind)
+                if existing:
+                    self.store.resolve_incident(int(existing["id"]), current)
+
+        # A missing edge is no longer represented in the active window. Edges
+        # that remain but fall below minimum_samples are retained as unknown.
+        if dependency_scan_complete:
+            for incident in self.store.list_open_incidents(service):
+                kind = str(incident["kind"])
+                if kind.startswith("dependency_error_rate:") and kind not in observed_kinds:
+                    self.store.resolve_incident(int(incident["id"]), current)
+
     def evaluate(self, service: str, now: datetime | None = None) -> dict[str, Any]:
         current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
         since = current - timedelta(seconds=self.config.detection_window_seconds)
@@ -79,6 +152,8 @@ class Detector:
                 existing = self.store.find_open_incident(service, "high_p95_latency")
                 if existing:
                     self.store.resolve_incident(int(existing["id"]), current)
+
+        self.evaluate_dependency_signals(service, since, current)
 
         return {
             "service": service,

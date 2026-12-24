@@ -83,7 +83,7 @@ async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="API Steward",
     summary="A policy-governed API reliability engine",
-    version="0.4.1",
+    version="0.5.0",
     lifespan=app_lifespan,
     description=(
         "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
@@ -333,7 +333,10 @@ async def ingest_otlp_traces(
         _authorize_service(service, authenticated_service)
         _enforce_ingest_quota(service, event_cost=max(1, parsed.received_spans))
     _insert_otel_telemetry(parsed.events, parsed.dependencies)
-    _evaluate_services({event.service for event in parsed.events})
+    services_to_evaluate = {event.service for event in parsed.events} | {
+        span.source_service for span in parsed.dependencies
+    }
+    _evaluate_services(services_to_evaluate)
     # Keep the response compatible with the OTLP ExportTraceServiceResponse schema.
     # Client spans are stored as separate dependency evidence and do not affect
     # inbound request SLIs or server request volume.

@@ -976,3 +976,54 @@ def test_request_dependency_endpoint_returns_empty_for_non_otlp_events_and_404_f
         "/v1/events/otlp-00000000000000000000000000000000-0000000000000000/dependencies"
     )
     assert missing.status_code == 404
+
+
+
+def test_client_only_otlp_export_can_raise_dependency_incident_without_request_samples(client):
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(milliseconds=30)
+    trace_id = "0af7651916cd43dd8448eb211c80319e"
+    parent_span_id = "b7ad6b7169203331"
+    spans = [
+        {
+            "traceId": trace_id,
+            "spanId": f"{index:016x}",
+            "parentSpanId": parent_span_id,
+            "kind": "SPAN_KIND_CLIENT",
+            "startTimeUnixNano": str(int(start.timestamp() * 1_000_000_000)),
+            "endTimeUnixNano": str(int(now.timestamp() * 1_000_000_000)),
+            "status": {"code": 2},
+            "attributes": [
+                {"key": "http.request.method", "value": {"stringValue": "POST"}},
+                {"key": "http.response.status_code", "value": {"intValue": "503"}},
+                {"key": "server.service.name", "value": {"stringValue": "payments-api"}},
+            ],
+        }
+        for index in range(1, 11)
+    ]
+    response = client.post(
+        "/v1/otlp/v1/traces",
+        json={
+            "resourceSpans": [{
+                "resource": {
+                    "attributes": [{"key": "service.name", "value": {"stringValue": "orders-api"}}]
+                },
+                "scopeSpans": [{"spans": spans}],
+            }],
+        },
+        headers={"Authorization": "Bearer orders-test-token-0123456789abcdef-012345"},
+    )
+    assert response.status_code == 200
+
+    assert client.get("/v1/events?service=orders-api").json() == []
+    dependencies = client.get("/v1/dependencies?service=orders-api").json()
+    assert len(dependencies) == 1
+    assert dependencies[0]["call_count"] == 10
+    assert dependencies[0]["error_rate"] == 1.0
+
+    incidents = client.get("/v1/incidents?service=orders-api").json()
+    assert len(incidents) == 1
+    assert incidents[0]["kind"] == "dependency_error_rate:service:payments-api:POST"
+    assert incidents[0]["details"]["error_count"] == 10

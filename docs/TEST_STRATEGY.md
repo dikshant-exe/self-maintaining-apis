@@ -97,3 +97,12 @@ Still missing: user authentication and read-side authorization, token rotation t
 - The request detail endpoint does not expose raw span attributes or network identifiers.
 - Non-OTLP events return valid request details with an empty dependency list.
 - Unknown event IDs return 404.
+
+
+## v0.5 dependency incident regressions
+- Dependency error incidents open only after the configured minimum call count.
+- The configured error-rate threshold and detection window are reused for dependency signals.
+- Dependency evidence records call count, error count, rate, threshold, operation and a non-causality interpretation.
+- Dependency incidents resolve after measured recovery or when the edge leaves the rolling window.
+- A CLIENT-only OTLP export can trigger dependency evaluation without creating inbound request events.
+- Low-sample edges are not treated as healthy or as sufficient evidence for a new alert.

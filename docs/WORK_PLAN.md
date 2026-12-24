@@ -60,13 +60,12 @@ Deliverables: safe simulator first, then one restricted adapter.
 Deliverables: a simple interface that makes system state and action risk obvious.
 
 ## Immediate next tasks
-1. Add credential rotation tooling and a low-friction per-service onboarding flow.
-2. Add user authentication and read-side authorization before any network-exposed deployment.
+1. Add user authentication and read-side authorization before any network-exposed deployment.
+2. Add credential rotation tooling and a low-friction per-service onboarding flow.
 3. Validate the authored Compose stack on a Docker-capable host and automate a real Collector smoke test in CI.
-4. Correlate dependency CLIENT spans to parent SERVER requests using trace/span IDs; API endpoint and service-profile drill-down are implemented.
-5. Create a typed policy simulator with preconditions, approval expiry, idempotency, durable audit and verification windows.
-6. Expand migration coverage beyond the implemented v1-to-v2 dependency-span migration; evaluate PostgreSQL only if multi-user or concurrency needs justify it.
-7. Validate the problem with real API operators before expanding the feature surface.
+4. Create a typed policy simulator with preconditions, approval expiry, idempotency, durable audit and verification windows.
+5. Expand migration coverage beyond the implemented v1-to-v2 dependency-span migration; evaluate PostgreSQL only if multi-user or concurrency needs justify it.
+6. Validate the problem with real API operators before expanding the feature surface.
 
 ## Definition of done
 A task is done only when code, tests, documentation, failure behavior and acceptance evidence agree. A green test suite is necessary but not sufficient for production readiness.

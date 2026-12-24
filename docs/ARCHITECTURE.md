@@ -92,8 +92,18 @@ Dependency records contain trace/span IDs, optional parent span ID, source servi
 
 Aggregations are available through GET /v1/dependencies and GET /v1/services/{service}/dependencies, and are shown on the overview dashboard. Request-level drill-down is available through GET /v1/events/{event_id}/dependencies: the event ID identifies the SERVER span, and child CLIENT spans are matched by trace ID, parent span ID and source service. The service profile lets an operator inspect recent requests and their redacted downstream calls. These are sampled telemetry edges, not a complete distributed trace store or proof that a dependency caused an incident.
 
+The deterministic dependency detector evaluates each source-service/dependency/operation group over the same rolling detection window as request signals. It reuses minimum_samples and error_rate_threshold, opens or updates a dependency incident only after enough calls exist, and resolves the incident when the measured error rate drops below threshold or the edge leaves the window. If a small number of calls remains, the current alert is preserved as unknown rather than prematurely marked recovered. Incident details explicitly state that correlation is evidence, not causality.
+
 SQLite schema v2 adds dependency_spans and its source/target time indexes. Existing v1 databases are upgraded transactionally on startup; existing event, incident and action records are retained. Dependency evidence uses the same event-retention window.
 
 
 ## Request-to-dependency correlation (v0.4.1)
 The request detail endpoint resolves an OTLP SERVER event ID into its trace ID and server span ID, then selects CLIENT spans with the same trace ID, matching parent_span_id and source service. This prevents unrelated CLIENT spans from being attributed to the request. The response contains only normalized request metadata and redacted child-call fields. Non-OTLP events return an empty dependency list; unknown event IDs return 404.
+
+
+## Dependency error-rate incidents (v0.5)
+For each source-service/dependency/operation group, the detector calculates the observed CLIENT-span error rate over the rolling detection window. It reuses the configured minimum sample count and error-rate threshold, so the policy stays consistent with request-level 5xx detection.
+
+A dependency incident is opened or updated only after the minimum call count is met. Evidence includes the downstream label/type, operation, call count, error count, observed error rate, threshold and window. The alert is resolved when the rate drops below threshold or the edge disappears from the active window. When an edge remains but has too few fresh samples, its previous incident is preserved as unknown rather than assumed healthy.
+
+This is a deterministic signal based on telemetry correlation, not a causal diagnosis. It does not authorize or execute remediation.
