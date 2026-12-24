@@ -118,6 +118,9 @@ class Store:
                        ON dependency_spans(dependency, observed_at)"""
                 )
                 db.execute("PRAGMA user_version = 2")
+                # Commit v1 -> v2 before beginning v2 -> v3. If the process
+                # stops between them, the next startup safely resumes at v3.
+                db.commit()
             if current_schema < 3:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute(
