@@ -899,17 +899,45 @@ def dry_run_action(
         raise HTTPException(status_code=404, detail="Incident not found")
     if action_name not in ALLOWED_SIMULATIONS:
         raise HTTPException(status_code=400, detail="Only the notify_owner simulation is available")
-    try:
-        decision = evaluate_simulation(row, action_name)
-    except PolicyDenied as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
     key = idempotency_key or secrets.token_urlsafe(24)
     if not 8 <= len(key) <= 128 or not re.fullmatch(r"[A-Za-z0-9._:-]+", key):
         raise HTTPException(
             status_code=400,
             detail="Idempotency-Key must be 8-128 safe ASCII characters",
         )
+    existing = store.get_dry_run_by_idempotency_key(key)
+    if existing is not None:
+        if (
+            int(existing["incident_id"]) != incident_id
+            or existing["action_name"] != action_name
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key was already used for a different action",
+            )
+        return {
+            "action_id": int(existing["id"]),
+            "incident_id": incident_id,
+            "action_name": action_name,
+            "idempotency_key": key,
+            "duplicate": True,
+            "status": existing["status"],
+            "decision": "simulate_only",
+            "policy_version": existing["policy_version"],
+            "reason": "Returned the previously recorded simulation for this idempotency key.",
+            "preconditions": existing["preconditions"],
+            "postconditions": existing["postconditions"],
+            "approval_required": False,
+            "live_execution_enabled": False,
+            "executed": False,
+            "message": "Existing simulation returned. No external notification or production change occurred.",
+        }
+
+    try:
+        decision = evaluate_simulation(row, action_name)
+    except PolicyDenied as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     session = _active_operator_session(request)
     try:
         action_id, duplicate = store.create_dry_run(
