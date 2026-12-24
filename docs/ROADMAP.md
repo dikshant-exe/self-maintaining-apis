@@ -22,7 +22,7 @@ Status: core implemented through v0.7.0; per-service SLO overrides and burn-rate
 - [x] Route-level request breakdown and structured incident evidence.
 - [ ] Per-service SLO configuration and multi-window burn-rate alerts.
 - [x] Configurable event, dependency-span, resolved-incident and dry-run retention with startup and periodic cleanup.
-- [x] Versioned SQLite migrations through schema v4, including dependency and operator-session/login-throttle state.
+- [x] Versioned SQLite migrations through schema v6, including dependency evidence, login throttling, operator accounts and account-bound sessions.
 Exit: reproducible detection with complete evidence and tests.
 
 ## M2 — Real telemetry integration
@@ -77,7 +77,8 @@ Exit: one narrowly scoped action works in a test environment and can be disabled
 Exit: AI improves investigation speed without changing authorization decisions.
 
 ## M7 — Hardening and release candidate
-- [ ] Multi-user authentication and role-based access (foundation in progress: schema v5 operator accounts, admin/operator/viewer role values, active-state storage, and PBKDF2-SHA256 password-hashing primitives exist; login, user-bound sessions, route enforcement, provisioning and end-to-end tests remain unfinished).
+- [x] Multi-user authentication and role-based access: one-time first-admin bootstrap, PBKDF2-SHA256 password login, account-bound sessions, viewer/operator/admin route permissions, admin account management and session revocation tests.
+- [ ] Tenant isolation if hosted/multi-tenant use is validated.
 - [ ] Tenant isolation if hosted/multi-tenant use is validated.
 - [ ] Secrets handling and rotation guidance.
 - [ ] Threat-model review and security testing.
