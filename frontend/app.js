@@ -484,15 +484,31 @@ async function createOperatorUser(event) {
 async function saveOperatorUser(button) {
   const userId = Number(button.dataset.saveUser)
   const role = root.querySelector(`[data-role-for="${userId}"]`)?.value
-  const currentlyActive = button.dataset.active === 'true'
+  const passwordInput = root.querySelector(`[data-password-for="${userId}"]`)
+  const password = passwordInput?.value || ''
   button.disabled = true
   try {
-    await api.updateUser(userId, { role, is_active: !currentlyActive })
+    await api.updateUser(userId, { role, ...(password ? { password } : {}) })
     state.operatorUsers = await api.users()
     showNotice('Operator account updated.')
     renderSettings()
   } catch (error) {
     showNotice(error instanceof Error ? error.message : 'Could not update account.')
+    button.disabled = false
+  }
+}
+
+async function toggleOperatorUser(button) {
+  const userId = Number(button.dataset.toggleUser)
+  const currentlyActive = button.dataset.active === 'true'
+  button.disabled = true
+  try {
+    await api.updateUser(userId, { is_active: !currentlyActive })
+    state.operatorUsers = await api.users()
+    showNotice('Operator account status updated.')
+    renderSettings()
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : 'Could not update account status.')
     button.disabled = false
   }
 }
@@ -517,7 +533,9 @@ function renderSettings() {
               <option value="operator" ${user.role === 'operator' ? 'selected' : ''}>Operator</option>
               <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
             </select>
-            <button class="button button-quiet" data-save-user="${user.id}" data-active="${user.is_active ? 'true' : 'false'}">${user.is_active ? 'Disable' : 'Enable'}</button>
+            <input data-password-for="${user.id}" type="password" minlength="12" maxlength="1024" placeholder="New password (optional)" aria-label="New password for ${escapeHtml(user.username)}">
+            <button class="button button-quiet" data-save-user="${user.id}">Save</button>
+            <button class="button button-quiet" data-toggle-user="${user.id}" data-active="${user.is_active ? 'true' : 'false'}">${user.is_active ? 'Disable' : 'Enable'}</button>
           </div>`).join('')}
       </div>
     </section>` : ''
@@ -534,6 +552,9 @@ function renderSettings() {
   $('#create-user-form')?.addEventListener('submit', (event) => void createOperatorUser(event))
   root.querySelectorAll('[data-save-user]').forEach((button) => {
     button.addEventListener('click', () => void saveOperatorUser(button))
+  })
+  root.querySelectorAll('[data-toggle-user]').forEach((button) => {
+    button.addEventListener('click', () => void toggleOperatorUser(button))
   })
 }
 
