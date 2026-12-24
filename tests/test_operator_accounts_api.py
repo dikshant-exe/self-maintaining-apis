@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from api_steward.auth_security import hash_password
+from api_steward.main import store
+
+
+def test_account_login_creates_user_bound_session_and_reports_role(client):
+    user_id = store.create_operator_user(
+        "viewer.one",
+        hash_password("correct-horse-battery-staple"),
+        "viewer",
+        datetime.now(timezone.utc),
+    )
+    client.cookies.clear()
+
+    login = client.post(
+        "/v1/auth/login",
+        json={"username": "VIEWER.ONE", "password": "correct-horse-battery-staple"},
+    )
+
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+    session = client.get("/v1/auth/session")
+    assert session.status_code == 200
+    assert session.json()["user"] == {
+        "id": user_id,
+        "username": "viewer.one",
+        "role": "viewer",
+    }
+    assert session.json()["authenticated"] is True
+
+    raw_cookie = client.cookies.get("api_steward_session")
+    assert raw_cookie
+    import hashlib
+
+    session_hash = hashlib.sha256(raw_cookie.encode("utf-8")).hexdigest()
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT user_id FROM operator_sessions WHERE session_hash = ?",
+            (session_hash,),
+        ).fetchone()
+    assert row is not None
+    assert row["user_id"] == user_id
+
+
+def test_account_session_is_revoked_when_user_is_deactivated(client):
+    user_id = store.create_operator_user(
+        "temporary.operator",
+        hash_password("correct-horse-battery-staple"),
+        "operator",
+        datetime.now(timezone.utc),
+    )
+    client.cookies.clear()
+    login = client.post(
+        "/v1/auth/login",
+        json={"username": "temporary.operator", "password": "correct-horse-battery-staple"},
+    )
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+    assert client.get("/v1/overview").status_code == 200
+
+    assert store.update_operator_user(
+        user_id,
+        is_active=False,
+        now=datetime.now(timezone.utc),
+    )
+    assert client.get("/v1/auth/session").json()["authenticated"] is False
+    assert client.get("/v1/overview").status_code == 401
+
+
+def test_account_login_does_not_disclose_whether_username_exists(client):
+    client.cookies.clear()
+    unknown = client.post(
+        "/v1/auth/login",
+        json={"username": "missing.user", "password": "correct-horse-battery-staple"},
+    )
+    assert unknown.status_code == 401
+    assert unknown.json()["detail"] == "Invalid username or password"
+
+
+def test_bootstrap_admin_is_created_once_and_never_resets_existing_password(tmp_path):
+    from api_steward.store import Store
+
+    bootstrap_store = Store(str(tmp_path / "bootstrap.sqlite3"))
+    now = datetime.now(timezone.utc)
+    original_hash = hash_password("original-bootstrap-password")
+    replacement_hash = hash_password("replacement-bootstrap-password")
+
+    created_id = bootstrap_store.ensure_bootstrap_admin("first.admin", original_hash, now)
+    second_attempt = bootstrap_store.ensure_bootstrap_admin(
+        "first.admin", replacement_hash, now
+    )
+
+    assert created_id is not None
+    assert second_attempt is None
+    account = bootstrap_store.get_operator_user("first.admin")
+    assert account is not None
+    assert account["role"] == "admin"
+    assert account["password_hash"] == original_hash
