@@ -170,6 +170,7 @@ def _authorize_service(service: str, authenticated_service: str | None) -> None:
 OPERATOR_SESSION_COOKIE = "api_steward_session"
 ACCOUNT_SESSION_FINGERPRINT = hashlib.sha256(b"api-steward-account-session-v1").hexdigest()
 ACCOUNT_LOGIN_RATE_LIMIT_KEY = secrets.token_hex(32)
+DUMMY_OPERATOR_PASSWORD_HASH = hash_password("api-steward-invalid-login-dummy-password")
 
 
 def _operator_session_hash(request: Request) -> str | None:
@@ -183,7 +184,7 @@ def _csrf_token_for_session(session_token: str) -> str:
     csrf_secret = (
         settings.operator_access_token
         or settings.bootstrap_admin_password
-        or "api-steward-session-csrf-v1"
+        or next(iter(settings.service_ingest_tokens.values()), ACCOUNT_LOGIN_RATE_LIMIT_KEY)
     )
     return hmac.new(
         csrf_secret.encode("utf-8"),
@@ -339,11 +340,9 @@ def operator_login(
     user_id: int | None = None
     if payload.username is not None and payload.password is not None:
         user = store.get_operator_user(payload.username)
-        credential_valid = bool(
-            user is not None
-            and bool(user["is_active"])
-            and verify_password(payload.password, user["password_hash"])
-        )
+        password_hash = user["password_hash"] if user is not None else DUMMY_OPERATOR_PASSWORD_HASH
+        password_valid = verify_password(payload.password, password_hash)
+        credential_valid = bool(user is not None and bool(user["is_active"]) and password_valid)
         user_id = int(user["id"]) if credential_valid and user is not None else None
         session_fingerprint = ACCOUNT_SESSION_FINGERPRINT
         rate_limit_key = (
