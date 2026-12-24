@@ -123,7 +123,7 @@ const api = {
   events: (service, limit = 20) => apiRequest(`/v1/events?service=${encodeURIComponent(service)}&limit=${limit}`),
   requestDependencies: (eventId) => apiRequest(`/v1/events/${encodeURIComponent(eventId)}/dependencies`),
   recommendation: (id) => apiRequest(`/v1/incidents/${id}/recommendation`),
-  dryRun: (id) => apiRequest(`/v1/incidents/${id}/actions/dry-run`, { method: 'POST' }),
+  dryRun: (id) => apiRequest(`/v1/incidents/${id}/actions/dry-run`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() } }),
   seedDemo: () => apiRequest('/v1/demo/seed', { method: 'POST' }),
   users: () => apiRequest('/v1/admin/users'),
   createUser: (payload) => apiRequest('/v1/admin/users', { method: 'POST', body: JSON.stringify(payload) }),
