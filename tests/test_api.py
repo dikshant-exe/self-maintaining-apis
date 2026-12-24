@@ -1486,3 +1486,26 @@ def test_dry_run_idempotency_key_cannot_be_reused_for_another_incident(client):
     )
     assert first.status_code == 202
     assert second.status_code == 409
+
+
+def test_dry_run_retry_returns_original_record_after_incident_is_resolved(client):
+    from api_steward.main import store
+
+    for index in range(10):
+        client.post("/v1/events", json=event_payload(index, status_code=500))
+    incident = client.get("/v1/incidents?service=checkout-api").json()[0]
+    key = "retry-after-resolution-0001"
+    first = client.post(
+        f"/v1/incidents/{incident['id']}/actions/dry-run",
+        headers={"Idempotency-Key": key},
+    )
+    assert first.status_code == 202
+
+    store.resolve_incident(incident["id"], datetime.now(timezone.utc))
+    retry = client.post(
+        f"/v1/incidents/{incident['id']}/actions/dry-run",
+        headers={"Idempotency-Key": key},
+    )
+    assert retry.status_code == 202
+    assert retry.json()["duplicate"] is True
+    assert retry.json()["action_id"] == first.json()["action_id"]
