@@ -20,7 +20,7 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
 - Per-service normalized route-template cardinality caps, evaluated within the event-retention window.
 - Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
-- Versioned SQLite schema upgrades through v6 using `PRAGMA user_version`, adding dependency-span storage, hashed operator sessions, bounded login-attempt state, operator accounts and account-bound sessions while preserving existing telemetry and incidents.
+- Versioned SQLite schema upgrades through v7 using `PRAGMA user_version`, adding dependency-span storage, hashed operator sessions, bounded login-attempt state, operator accounts and account-bound sessions while preserving existing telemetry and incidents.
 - OTLP/HTTP JSON ingestion for HTTP SERVER and CLIENT spans through an OpenTelemetry Collector.
 - Whitelisted server-span mapping for request events, plus redacted client-span dependency edges. Logical service or technology labels, bounded operation, error outcome and latency are retained; raw URLs, network hosts, SQL text, headers and span status messages are discarded.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
@@ -29,7 +29,7 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 - Rolling 5xx-based availability SLO and error-budget calculations.
 - Route-level request summaries, dependency aggregates at `/v1/dependencies` and `/v1/services/{service}/dependencies`, request-to-dependency drill-down at `/v1/events/{event_id}/dependencies`, and Prometheus-compatible /metrics.
 - Responsive local dashboard for overview, services, route evidence, request-level downstream-call drill-down, incidents, simulations and configuration, with an operator login gate and session lock/logout.
-- A dry-run owner-notification action. No external side effect occurs.
+- Deterministic simulation-only policy for the allowlisted owner-notification action, with explicit preconditions/postconditions, policy version, idempotency keys and user-attributed audit records. No external side effect occurs.
 - Automated API, ingestion, configuration and demo-service tests.
 
 ## Quick start
