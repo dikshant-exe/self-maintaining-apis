@@ -24,13 +24,13 @@ from api_steward.auth_security import hash_password, verify_password
 from api_steward.detector import Detector
 from api_steward.models import (
     DependencySpan,
-    OperatorUserCreate,
-    OperatorUserUpdate,
     EventAccepted,
     EventBatch,
     EventBatchAccepted,
     IncidentOut,
     OperatorLogin,
+    OperatorUserCreate,
+    OperatorUserUpdate,
     RecommendationOut,
     RequestEvent,
     ServiceStatus,
