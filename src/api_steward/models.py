@@ -141,3 +141,29 @@ class OperatorLogin(BaseModel):
         if legacy == account or (self.username is None) != (self.password is None):
             raise ValueError("provide either access_token or both username and password")
         return self
+
+
+class OperatorUserCreate(BaseModel):
+    """Administrator-created account; plaintext password is never persisted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=1024)
+    role: Literal["admin", "operator", "viewer"] = "operator"
+
+
+class OperatorUserUpdate(BaseModel):
+    """Partial administrator update to an existing account."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["admin", "operator", "viewer"] | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=12, max_length=1024)
+
+    @model_validator(mode="after")
+    def require_at_least_one_change(self) -> OperatorUserUpdate:
+        if self.role is None and self.is_active is None and self.password is None:
+            raise ValueError("at least one account field must be supplied")
+        return self
