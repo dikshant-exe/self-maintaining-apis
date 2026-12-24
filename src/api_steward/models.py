@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 HttpMethod = Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"]
 
@@ -126,8 +126,18 @@ class DependencySpan(BaseModel):
 
 
 class OperatorLogin(BaseModel):
-    """Shared operator secret submitted only to create an HttpOnly browser session."""
+    """Legacy shared secret or account credentials for an HttpOnly browser session."""
 
     model_config = ConfigDict(extra="forbid")
 
-    access_token: str = Field(min_length=32, max_length=1024)
+    access_token: str | None = Field(default=None, min_length=32, max_length=1024)
+    username: str | None = Field(default=None, min_length=3, max_length=64)
+    password: str | None = Field(default=None, min_length=12, max_length=1024)
+
+    @model_validator(mode="after")
+    def require_one_credential_mode(self) -> "OperatorLogin":
+        legacy = self.access_token is not None
+        account = self.username is not None and self.password is not None
+        if legacy == account or (self.username is None) != (self.password is None):
+            raise ValueError("provide either access_token or both username and password")
+        return self
