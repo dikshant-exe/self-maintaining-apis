@@ -29,12 +29,12 @@
 | Cross-tenant data exposure | Confidentiality breach | Tenant-scoped queries, authorization tests, database isolation and audit review before hosted multi-tenancy |
 
 ## Security baseline
-- A separate operator secret and short-lived HttpOnly sessions protect dashboard/read routes and control-plane actions; service-ingestion tokens are not accepted for operator access.
+- Individual operator accounts use PBKDF2-SHA256 password hashes and short-lived HttpOnly sessions bound to account IDs; service-ingestion tokens are not accepted for operator access.
 - State-changing cookie-authenticated actions require a session-bound CSRF header.
-- Operator sessions store only a SHA-256 hash and are invalidated when the configured operator credential rotates.
-- Operator login failures are counted in SQLite by a keyed client-address fingerprint; raw IP addresses are not persisted. The default is eight failures per 15-minute window with HTTP 429 / Retry-After.
+- Operator sessions store only a SHA-256 token hash; each request reloads the account role and active state. Password changes and account deactivation revoke that account's sessions.
+- Account and legacy operator login failures are counted in SQLite by a keyed client-address fingerprint; raw IP addresses are not persisted. The default is eight failures per 15-minute window with HTTP 429 / Retry-After.
 - Retain reverse-proxy rate limiting for shared deployments; a per-client app-level limit is not a defense against distributed credential guessing.
-- Per-user identity, RBAC, tenant isolation and audit attribution remain future requirements.
+- Viewer/operator/admin permissions and admin account management are implemented. Tenant isolation and durable user-attributed action audit remain future requirements.
 - TLS for network transport.
 - No secrets in logs or event schemas.
 - Explicit CORS policy for browser UI.
@@ -69,3 +69,12 @@ The login endpoint applies a persistent fixed-window failure counter using a key
 
 
 The login-throttle table has a 10,000-fingerprint ceiling. At capacity, new unknown failed-login fingerprints are rejected without allocating a row; valid operator credentials are still allowed. This bounds persistent state but is not a substitute for upstream request-rate limiting.
+
+
+## v0.8 multi-user account controls
+- The first administrator is created once from bootstrap environment variables only when no operator accounts exist. Removing the bootstrap password after initial setup does not disable existing accounts or reset credentials.
+- Passwords are stored as PBKDF2-HMAC-SHA256 hashes with unique random salts; unknown usernames use a dummy verification hash to reduce timing-based account enumeration.
+- Viewer sessions are read-only for operator-console routes; operator/admin sessions can perform control-plane mutations; only admins can create, update, reset passwords, enable or disable accounts.
+- The last active administrator cannot be demoted or disabled through the account API. Password resets and deactivation revoke active sessions; role changes are checked on each request.
+- The optional legacy shared-token login remains an administrator-compatible migration path. Remove the legacy token after creating individual accounts; it should not be used as the long-term identity model.
+- Tenant isolation, MFA, account recovery, user-attributed immutable audit records and independent security review remain release-hardening requirements.
