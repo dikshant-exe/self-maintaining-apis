@@ -639,6 +639,9 @@ $('#login-form').addEventListener('submit', async (event) => {
           username: $('#operator-username').value.trim(),
           password: $('#operator-password').value,
         }
+    if (!legacyToken && (!credentials.username || !credentials.password)) {
+      throw new Error('Enter your username and password.')
+    }
     const loginResult = await apiRequest('/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify(credentials),
