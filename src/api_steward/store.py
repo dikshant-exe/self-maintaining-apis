@@ -301,10 +301,38 @@ class Store:
         values.append(now.astimezone(timezone.utc).isoformat())
         values.append(user_id)
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(
+                "SELECT role, is_active FROM operator_users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+            if current is None:
+                return False
+            demoting_last_admin = (
+                current["role"] == "admin"
+                and bool(current["is_active"])
+                and (
+                    role is not None and role != "admin"
+                    or is_active is False
+                )
+            )
+            if demoting_last_admin:
+                active_admins = int(
+                    db.execute(
+                        "SELECT COUNT(*) FROM operator_users WHERE role = 'admin' AND is_active = 1"
+                    ).fetchone()[0]
+                )
+                if active_admins <= 1:
+                    raise ValueError("cannot demote or deactivate the last active administrator")
             cursor = db.execute(
                 f"UPDATE operator_users SET {', '.join(assignments)} WHERE id = ?",
                 values,
             )
+            if cursor.rowcount == 1 and (is_active is False or password_hash is not None):
+                db.execute(
+                    "DELETE FROM operator_sessions WHERE user_id = ?",
+                    (user_id,),
+                )
             return cursor.rowcount == 1
 
 
