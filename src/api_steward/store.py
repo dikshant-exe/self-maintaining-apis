@@ -958,18 +958,27 @@ class Store:
             )
             return int(cursor.lastrowid), False
 
+    @staticmethod
+    def _dry_run_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["preconditions"] = json.loads(item.pop("preconditions_json", "[]"))
+        item["postconditions"] = json.loads(item.pop("postconditions_json", "[]"))
+        return item
+
+    def get_dry_run_by_idempotency_key(self, idempotency_key: str) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM action_dry_runs WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+        return self._dry_run_to_dict(row) if row is not None else None
+
     def list_dry_runs(self) -> list[dict[str, Any]]:
         with self.connect() as db:
             rows = db.execute(
                 "SELECT * FROM action_dry_runs ORDER BY id DESC LIMIT 100"
             ).fetchall()
-        result: list[dict[str, Any]] = []
-        for row in rows:
-            item = dict(row)
-            item["preconditions"] = json.loads(item.pop("preconditions_json", "[]"))
-            item["postconditions"] = json.loads(item.pop("postconditions_json", "[]"))
-            result.append(item)
-        return result
+        return [self._dry_run_to_dict(row) for row in rows]
 
     def summary_since(
         self, since: datetime, service: str | None = None, until: datetime | None = None
