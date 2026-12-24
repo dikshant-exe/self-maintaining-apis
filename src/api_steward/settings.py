@@ -60,6 +60,9 @@ class Settings:
     operator_access_token: str = field(
         default_factory=lambda: os.getenv("API_STEWARD_OPERATOR_ACCESS_TOKEN", "").strip()
     )
+    operator_cookie_secure: bool = field(
+        default_factory=lambda: _environment_bool("API_STEWARD_COOKIE_SECURE", False)
+    )
     operator_session_ttl_seconds: int = int(
         os.getenv("API_STEWARD_OPERATOR_SESSION_TTL_SECONDS", "28800")
     )
