@@ -111,6 +111,11 @@ def _client_dependency(
     dependency_type: str
     dependency: str | None = None
     operation = "request"
+    http_method = _valid_identifier(
+        attributes.get("http.request.method", attributes.get("http.method")),
+        maximum=16,
+    )
+    http_operation = http_method.upper() if http_method else "request"
 
     # Prefer logical service identities. Network addresses and full URLs are
     # deliberately never persisted because they may reveal private topology.
@@ -119,11 +124,11 @@ def _client_dependency(
     if server_service:
         dependency_type = "service"
         dependency = server_service
-        operation = _operation(attributes.get("rpc.method"), "request")
+        operation = _operation(attributes.get("rpc.method"), http_operation)
     elif peer_service:
         dependency_type = "service"
         dependency = peer_service
-        operation = _operation(attributes.get("rpc.method"), "request")
+        operation = _operation(attributes.get("rpc.method"), http_operation)
     else:
         database_system = _valid_identifier(
             attributes.get("db.system.name", attributes.get("db.system")),
@@ -131,10 +136,6 @@ def _client_dependency(
         )
         rpc_service = _valid_identifier(attributes.get("rpc.service"))
         messaging_system = _valid_identifier(attributes.get("messaging.system"), maximum=48)
-        http_method = _valid_identifier(
-            attributes.get("http.request.method", attributes.get("http.method")),
-            maximum=16,
-        )
 
         if database_system:
             dependency_type = "database"
