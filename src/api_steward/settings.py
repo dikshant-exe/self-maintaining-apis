@@ -60,6 +60,12 @@ class Settings:
     operator_access_token: str = field(
         default_factory=lambda: os.getenv("API_STEWARD_OPERATOR_ACCESS_TOKEN", "").strip()
     )
+    bootstrap_admin_username: str = field(
+        default_factory=lambda: os.getenv("API_STEWARD_BOOTSTRAP_ADMIN_USERNAME", "").strip()
+    )
+    bootstrap_admin_password: str = field(
+        default_factory=lambda: os.getenv("API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD", "")
+    )
     operator_cookie_secure: bool = field(
         default_factory=lambda: _environment_bool("API_STEWARD_COOKIE_SECURE", False)
     )
@@ -105,6 +111,18 @@ class Settings:
             raise ValueError(
                 "API_STEWARD_OPERATOR_ACCESS_TOKEN must contain at least 32 ASCII characters"
             )
+        if bool(self.bootstrap_admin_username) != bool(self.bootstrap_admin_password):
+            raise ValueError(
+                "API_STEWARD_BOOTSTRAP_ADMIN_USERNAME and API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD must be set together"
+            )
+        if self.bootstrap_admin_username and not re.fullmatch(
+            r"[A-Za-z0-9_.-]{3,64}", self.bootstrap_admin_username
+        ):
+            raise ValueError("API_STEWARD_BOOTSTRAP_ADMIN_USERNAME must be 3-64 valid identifier characters")
+        if self.bootstrap_admin_password and (
+            not 12 <= len(self.bootstrap_admin_password) <= 1024
+        ):
+            raise ValueError("API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD must be 12-1024 characters")
         if not 300 <= self.operator_session_ttl_seconds <= 86400:
             raise ValueError("API_STEWARD_OPERATOR_SESSION_TTL_SECONDS must be between 300 and 86400")
         if not 1 <= self.operator_login_max_failures <= 100:
