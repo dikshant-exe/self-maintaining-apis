@@ -244,39 +244,70 @@ function dependencyRows(dependencies, limit = 8) {
 }
 
 function renderOverview() {
-  const overview = state.overview
-  const summary = overview?.summary
-  const services = overview?.services || []
-  const incidents = overview?.incidents || []
-  const range = state.windowHours === 1 ? 'Last hour' : state.windowHours === 24 ? 'Last 24 hours' : 'Last 7 days'
-  const latestEventAt = summary?.latest_event_at ? new Date(summary.latest_event_at).getTime() : 0
-  const telemetryAge = latestEventAt ? Math.max(0, Date.now() - latestEventAt) : Number.POSITIVE_INFINITY
+  const overview = state.overview;
+  const summary = overview?.summary;
+  const services = overview?.services || [];
+  const incidents = overview?.incidents || [];
+  const range = state.windowHours === 1 ? 'Last hour' : state.windowHours === 24 ? 'Last 24 hours' : 'Last 7 days';
+  const latestEventAt = summary?.latest_event_at ? new Date(summary.latest_event_at).getTime() : 0;
+  const telemetryAge = latestEventAt ? Math.max(0, Date.now() - latestEventAt) : Number.POSITIVE_INFINITY;
   const telemetryState = state.connectionError
-    ? { label: 'Last known data', className: 'stale' }
+    ? { label: 'Data may be stale', className: 'stale' }
     : !latestEventAt
-      ? { label: 'Awaiting first telemetry', className: 'unknown' }
+      ? { label: 'Waiting for first event', className: 'unknown' }
       : telemetryAge <= 120_000
         ? { label: 'Receiving telemetry', className: 'fresh' }
-        : { label: `Telemetry last seen ${relativeTime(summary.latest_event_at)}`, className: 'stale' }
-  const actions = `<select id="window-select" class="select-control" aria-label="Time range"><option value="1" ${state.windowHours === 1 ? 'selected' : ''}>Last hour</option><option value="24" ${state.windowHours === 24 ? 'selected' : ''}>Last 24 hours</option><option value="168" ${state.windowHours === 168 ? 'selected' : ''}>Last 7 days</option></select><button class="button button-primary" id="seed-demo" ${state.seeding ? 'disabled' : ''}>${state.seeding ? '◌  Loading scenario' : '＋  Load demo data'}</button>`
-  root.innerHTML = `${pageHeading('SYSTEM OVERVIEW', 'Reliability, without the noise.', 'A live operational picture of the APIs in your workspace.', actions)}
-    <div class="context-line"><span><i class="telemetry-state ${telemetryState.className}"></i>${telemetryState.label}</span><span class="dot-separator">·</span><span>${range}</span><span class="dot-separator">·</span><span>Updated ${state.lastUpdated ? relativeTime(state.lastUpdated) : '—'}</span>${state.refreshing ? '<span>Refreshing…</span>' : ''}</div>
-    <section class="metric-grid">
-      ${metricCard('Requests observed', summary ? number(summary.request_count) : '—', `${summary?.service_count || 0} services reporting`, '↗', 'blue')}
-      ${metricCard('5xx error rate', percent(summary?.error_rate_5xx ?? null), `${number(summary?.errors_5xx)} server errors in window`, '!', summary?.error_rate_5xx > .02 ? 'red' : '')}
-      ${metricCard('Services operational', `${summary?.healthy_services || 0}<small> / ${summary?.service_count || 0}</small>`, `${summary?.degraded_services || 0} degraded · ${summary?.active_incidents || 0} open incidents`, '◈', '')}
-      ${metricCard('Average response', latency(summary?.average_latency_ms), 'Across observed requests', '⌁', 'blue')}
+        : { label: `Last event ${relativeTime(summary.latest_event_at)}`, className: 'stale' };
+  const actions = `<select id="window-select" class="select-control" aria-label="Time range"><option value="1" ${state.windowHours === 1 ? 'selected' : ''}>1 hour</option><option value="24" ${state.windowHours === 24 ? 'selected' : ''}>24 hours</option><option value="168" ${state.windowHours === 168 ? 'selected' : ''}>7 days</option></select><button class="button button-secondary" id="seed-demo" ${state.seeding ? 'disabled' : ''}>${state.seeding ? 'Loading…' : 'Load demo data'}</button>`;
+  const activeCount = incidents.filter((incident) => incident.status !== 'resolved').length;
+  const degradedCount = summary?.degraded_services || 0;
+  root.innerHTML = `${pageHeading('WORKSPACE', 'System health', 'A clear view of the services reporting into this control plane.', actions)}
+    <div class="overview-meta"><span><i class="telemetry-state ${telemetryState.className}"></i>${telemetryState.label}</span><span>${range}</span><span>Updated ${state.lastUpdated ? relativeTime(state.lastUpdated) : '—'}</span>${state.refreshing ? '<span>Refreshing</span>' : ''}</div>
+    <section class="overview-stats" aria-label="Workspace summary">
+      <div><span>Requests</span><strong>${summary ? number(summary.request_count) : '—'}</strong></div>
+      <div><span>5xx rate</span><strong class="${summary?.error_rate_5xx > .02 ? 'value-warning' : ''}">${percent(summary?.error_rate_5xx ?? null)}</strong></div>
+      <div><span>Services</span><strong>${summary?.service_count ?? '—'}</strong></div>
+      <div><span>Degraded</span><strong class="${degradedCount ? 'value-warning' : ''}">${summary ? degradedCount : '—'}</strong></div>
+      <div><span>Open incidents</span><strong class="${activeCount ? 'value-warning' : ''}">${summary ? activeCount : '—'}</strong></div>
+      <div><span>Avg. latency</span><strong>${latency(summary?.average_latency_ms)}</strong></div>
     </section>
-    <section class="content-grid">
-      <article class="panel chart-panel"><div class="panel-heading"><div><div class="panel-title">Traffic & error signals</div><div class="panel-subtitle">Request volume against server-side failures</div></div><div class="legend"><span><i></i>Requests</span><span><i class="error"></i>5xx errors</span></div></div><div class="chart-area">${chartMarkup(overview?.timeline || [])}</div></article>
-      <article class="panel signal-panel"><div class="panel-heading"><div><div class="panel-title">Needs attention</div><div class="panel-subtitle">Open incidents, newest signals first</div></div><button class="text-action" data-nav="incidents">View all ↗</button></div><div class="signal-list">${incidentRows(incidents, 4)}</div><div class="panel-footer"><span>${incidents.length} active signal${incidents.length === 1 ? '' : 's'}</span><button class="text-action" data-nav="incidents">Open incident desk</button></div></article>
-    </section>
-    <section class="panel service-panel"><div class="panel-heading"><div><div class="panel-title">Service health</div><div class="panel-subtitle">5-minute detector signals · SLO budget uses its own rolling window</div></div><button class="text-action" data-nav="services">Service inventory ↗</button></div><div class="table-wrap"><table class="service-table"><thead><tr><th>SERVICE</th><th>HEALTH</th><th>5XX (5M)</th><th>P95 (5M)</th><th>ERROR BUDGET*</th><th>LAST SIGNAL</th></tr></thead><tbody>${serviceRows(services)}</tbody></table></div><div class="panel-footer"><span>*Budget is calculated over the configured SLO window, not the selected chart range.</span><button class="text-action" data-nav="services">All services ↗</button></div></section>
-    <section class="panel service-panel"><div class="panel-heading"><div><div class="panel-title">Dependency calls</div><div class="panel-subtitle">Outbound client-span evidence · targets are logical service names or technology categories, never raw URLs or hosts</div></div><span class="planned-tag">${number((overview?.dependencies || []).length)} edges</span></div><div class="table-wrap"><table class="service-table"><thead><tr><th>SOURCE SERVICE</th><th>DEPENDENCY</th><th>CALLS</th><th>ERROR RATE</th><th>AVG LATENCY</th><th>LAST CALL</th></tr></thead><tbody>${dependencyRows(overview?.dependencies || [])}</tbody></table></div><div class="panel-footer"><span>Aggregated over the selected dashboard window.</span><span class="muted">OTLP CLIENT spans</span></div></section>
-    <div class="footer-note">Signals are based on received telemetry. “Healthy” means no configured detector is currently firing; it is not a guarantee of end-user availability. Dependency edges are sampled trace evidence, not a complete service topology.</div>`
-  bindShared()
-  $('#window-select').addEventListener('change', (event) => { state.windowHours = Number(event.target.value); void refresh() })
-  $('#seed-demo').addEventListener('click', () => void seedDemo())
+    <div class="overview-layout">
+      <div class="overview-primary">
+        <section class="panel service-panel overview-service-panel">
+          <div class="panel-heading"><div><div class="panel-title">Services</div><div class="panel-subtitle">Current health and five-minute detector signals</div></div><button class="text-action" data-nav="services">View inventory →</button></div>
+          <div class="table-wrap"><table class="service-table"><thead><tr><th>SERVICE</th><th>STATUS</th><th>REQUESTS</th><th>5XX</th><th>P95</th><th>LAST SEEN</th></tr></thead><tbody>${services.length ? services.slice(0, 10).map((service) => `<tr>
+            <td><button class="table-row-button" data-open-service="${escapeHtml(service.service)}"><span class="service-name-text">${escapeHtml(service.service)}</span></button></td>
+            <td>${healthPill(service.health)}</td><td class="mono">${number(service.request_count)}</td><td class="mono">${percent(service.error_rate_5xx)}</td><td class="mono">${latency(service.p95_latency_ms)}</td><td class="muted">${relativeTime(service.latest_event_at)}</td>
+          </tr>`).join('') : '<tr><td colspan="6"><div class="empty-state"><strong>No services reporting</strong><p>Connect an instrumented API or load the local demo data to see services here.</p></div></td></tr>'}</tbody></table></div>
+          <div class="panel-footer"><span>${services.length} service${services.length === 1 ? '' : 's'} discovered</span><span>Health is based on configured detectors</span></div>
+        </section>
+        <section class="panel overview-traffic-panel">
+          <div class="panel-heading"><div><div class="panel-title">Request activity</div><div class="panel-subtitle">Observed requests and 5xx responses over time</div></div><div class="legend"><span><i></i>Requests</span><span><i class="error"></i>5xx</span></div></div>
+          <div class="chart-area">${chartMarkup(overview?.timeline || [])}</div>
+        </section>
+      </div>
+      <aside class="overview-aside">
+        <section class="panel attention-panel">
+          <div class="panel-heading"><div><div class="panel-title">Open incidents</div><div class="panel-subtitle">Signals that need investigation</div></div><button class="text-action" data-nav="incidents">All incidents →</button></div>
+          <div class="signal-list">${incidentRows(incidents.filter((incident) => incident.status !== 'resolved'), 8)}</div>
+          <div class="panel-footer"><span>${activeCount} currently open</span><button class="text-action" data-nav="incidents">Incident desk</button></div>
+        </section>
+        <section class="panel overview-context-panel">
+          <div class="panel-heading"><div><div class="panel-title">Reliability context</div><div class="panel-subtitle">How to read this workspace</div></div></div>
+          <div class="context-list">
+            <div><span>Detection window</span><strong>5 minutes</strong></div>
+            <div><span>Availability signal</span><strong>5xx-based proxy</strong></div>
+            <div><span>Telemetry source</span><strong>OpenTelemetry / Events</strong></div>
+            <div><span>Remediation</span><strong>Simulation only</strong></div>
+          </div>
+          <div class="context-note">A healthy service means no configured detector is firing. It is not a guarantee of end-user availability.</div>
+        </section>
+      </aside>
+    </div>
+    <div class="footer-note">Request counts and detector signals reflect received telemetry in the selected window. SLO budget calculations use their own configured rolling window.</div>`;
+  bindShared();
+  $('#window-select').addEventListener('change', (event) => { state.windowHours = Number(event.target.value); void refresh(); });
+  $('#seed-demo').addEventListener('click', () => void seedDemo());
 }
 
 function renderServices() {
