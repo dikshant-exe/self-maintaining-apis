@@ -24,6 +24,8 @@ from api_steward.auth_security import hash_password, verify_password
 from api_steward.detector import Detector
 from api_steward.models import (
     DependencySpan,
+    OperatorUserCreate,
+    OperatorUserUpdate,
     EventAccepted,
     EventBatch,
     EventBatchAccepted,
@@ -239,6 +241,14 @@ def require_operator_session(request: Request) -> None:
             detail="A valid operator session is required",
             headers={"WWW-Authenticate": "Session"},
         )
+    session = _active_operator_session(request)
+    if (
+        request.method not in {"GET", "HEAD", "OPTIONS"}
+        and request.url.path != "/v1/auth/logout"
+        and session is not None
+        and session["role"] == "viewer"
+    ):
+        raise HTTPException(status_code=403, detail="Viewer accounts cannot perform control-plane changes")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         expected_csrf = _operator_csrf_token(request)
         provided_csrf = request.headers.get("x-csrf-token", "")
@@ -247,6 +257,78 @@ def require_operator_session(request: Request) -> None:
 
 
 @app.post("/v1/auth/login")
+def require_admin_session(request: Request) -> None:
+    """Restrict account administration to active administrators."""
+    require_operator_session(request)
+    session = _active_operator_session(request)
+    if session is None or session["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Administrator role is required")
+
+
+def _public_operator_user(user: Any) -> dict[str, Any]:
+    return {
+        "id": int(user["id"]),
+        "username": user["username"],
+        "role": user["role"],
+        "is_active": bool(user["is_active"]),
+        "created_at": user["created_at"],
+        "updated_at": user["updated_at"],
+    }
+
+
+@app.get("/v1/admin/users", dependencies=[Depends(require_admin_session)])
+def list_operator_users() -> list[dict[str, Any]]:
+    return [_public_operator_user(user) for user in store.list_operator_users()]
+
+
+@app.post(
+    "/v1/admin/users",
+    status_code=201,
+    dependencies=[Depends(require_admin_session)],
+)
+def create_operator_user(payload: OperatorUserCreate) -> dict[str, Any]:
+    try:
+        user_id = store.create_operator_user(
+            payload.username,
+            hash_password(payload.password),
+            payload.role,
+            datetime.now(timezone.utc),
+        )
+    except Exception as exc:
+        # Keep uniqueness and storage errors from exposing SQL details.
+        if "UNIQUE constraint failed" in str(exc):
+            raise HTTPException(status_code=409, detail="Username is already in use") from exc
+        raise
+    user = store.get_operator_user_by_id(user_id)
+    if user is None:
+        raise HTTPException(status_code=500, detail="Created account could not be retrieved")
+    return _public_operator_user(user)
+
+
+@app.patch(
+    "/v1/admin/users/{user_id}",
+    dependencies=[Depends(require_admin_session)],
+)
+def update_operator_user(user_id: int, payload: OperatorUserUpdate) -> dict[str, Any]:
+    password_hash = hash_password(payload.password) if payload.password is not None else None
+    try:
+        updated = store.update_operator_user(
+            user_id,
+            role=payload.role,
+            is_active=payload.is_active,
+            password_hash=password_hash,
+            now=datetime.now(timezone.utc),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Operator account not found")
+    user = store.get_operator_user_by_id(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Operator account not found")
+    return _public_operator_user(user)
+
+
 def operator_login(
     payload: OperatorLogin,
     request: Request,
