@@ -33,7 +33,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 4:
+            if current_schema > 5:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
@@ -155,6 +155,26 @@ class Store:
                     "ON operator_login_attempts(window_started_at)"
                 )
                 db.execute("PRAGMA user_version = 4")
+                db.commit()
+            if current_schema < 5:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    """CREATE TABLE IF NOT EXISTS operator_users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        password_hash TEXT NOT NULL,
+                        role TEXT NOT NULL CHECK(role IN ('admin', 'operator', 'viewer')),
+                        is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )"""
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_operator_users_active_role "
+                    "ON operator_users(is_active, role)"
+                )
+                db.execute("PRAGMA user_version = 5")
+                db.commit()
 
     def schema_version(self) -> int:
         with self.connect() as db:
