@@ -33,7 +33,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 5:
+            if current_schema > 6:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
@@ -175,10 +175,50 @@ class Store:
                 )
                 db.execute("PRAGMA user_version = 5")
                 db.commit()
+            if current_schema < 6:
+                db.execute("BEGIN IMMEDIATE")
+                columns = {
+                    row["name"]
+                    for row in db.execute("PRAGMA table_info(operator_sessions)").fetchall()
+                }
+                if "user_id" not in columns:
+                    db.execute(
+                        "ALTER TABLE operator_sessions ADD COLUMN user_id INTEGER "
+                        "REFERENCES operator_users(id) ON DELETE CASCADE"
+                    )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_operator_sessions_user "
+                    "ON operator_sessions(user_id)"
+                )
+                db.execute("PRAGMA user_version = 6")
+                db.commit()
 
     def schema_version(self) -> int:
         with self.connect() as db:
             return int(db.execute("PRAGMA user_version").fetchone()[0])
+
+    def ensure_bootstrap_admin(
+        self,
+        username: str,
+        password_hash: str,
+        now: datetime,
+    ) -> int | None:
+        """Create the first administrator exactly once; never reset an existing account."""
+        if not username or len(username) > 64 or len(password_hash) > 512:
+            raise ValueError("invalid bootstrap administrator fields")
+        timestamp = now.astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT id FROM operator_users LIMIT 1").fetchone()
+            if existing is not None:
+                return None
+            cursor = db.execute(
+                """INSERT INTO operator_users
+                   (username, password_hash, role, is_active, created_at, updated_at)
+                   VALUES (?, ?, 'admin', 1, ?, ?)""",
+                (username, password_hash, timestamp, timestamp),
+            )
+            return int(cursor.lastrowid)
 
     def create_operator_user(
         self,
@@ -599,28 +639,26 @@ class Store:
         credential_fingerprint: str,
         created_at: datetime,
         expires_at: datetime,
+        user_id: int | None = None,
     ) -> None:
         if len(session_hash) != 64 or len(credential_fingerprint) != 64:
             raise ValueError("session and credential fingerprints must be SHA-256 hex digests")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
-                """DELETE FROM operator_sessions
-                   WHERE expires_at <= ? OR credential_fingerprint != ?""",
-                (
-                    created_at.astimezone(timezone.utc).isoformat(),
-                    credential_fingerprint,
-                ),
+                "DELETE FROM operator_sessions WHERE expires_at <= ?",
+                (created_at.astimezone(timezone.utc).isoformat(),),
             )
             db.execute(
                 """INSERT INTO operator_sessions
-                   (session_hash, credential_fingerprint, created_at, expires_at)
-                   VALUES (?, ?, ?, ?)""",
+                   (session_hash, credential_fingerprint, created_at, expires_at, user_id)
+                   VALUES (?, ?, ?, ?, ?)""",
                 (
                     session_hash,
                     credential_fingerprint,
                     created_at.astimezone(timezone.utc).isoformat(),
                     expires_at.astimezone(timezone.utc).isoformat(),
+                    user_id,
                 ),
             )
 
@@ -698,7 +736,7 @@ class Store:
     ) -> sqlite3.Row | None:
         with self.connect() as db:
             row = db.execute(
-                """SELECT session_hash, expires_at FROM operator_sessions
+                """SELECT session_hash, expires_at, user_id FROM operator_sessions
                    WHERE session_hash = ? AND credential_fingerprint = ?""",
                 (session_hash, credential_fingerprint),
             ).fetchone()
