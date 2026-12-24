@@ -36,8 +36,14 @@ from api_steward.models import (
     ServiceStatus,
 )
 from api_steward.otlp import parse_otlp_traces
+from api_steward.policy import ALLOWED_SIMULATIONS, PolicyDenied, evaluate_simulation
 from api_steward.settings import settings
-from api_steward.store import RouteCardinalityExceeded, Store
+from api_steward.store import (
+    IdempotencyConflict,
+    IncidentNotOpen,
+    RouteCardinalityExceeded,
+    Store,
+)
 
 settings.ensure_data_directory()
 store = Store(settings.database_path)
@@ -114,7 +120,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"],
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "Idempotency-Key"],
 )
 
 
@@ -884,19 +890,55 @@ def get_recommendation(incident_id: int) -> RecommendationOut:
 )
 def dry_run_action(
     incident_id: int,
+    request: Request,
     action_name: str = Query(default="notify_owner", max_length=64),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict[str, Any]:
     row = store.get_incident(incident_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    if action_name != "notify_owner":
+    if action_name not in ALLOWED_SIMULATIONS:
         raise HTTPException(status_code=400, detail="Only the notify_owner simulation is available")
-    action_id = store.create_dry_run(incident_id, action_name)
+    try:
+        decision = evaluate_simulation(row, action_name)
+    except PolicyDenied as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    key = idempotency_key or secrets.token_urlsafe(24)
+    if not 8 <= len(key) <= 128 or not re.fullmatch(r"[A-Za-z0-9._:-]+", key):
+        raise HTTPException(
+            status_code=400,
+            detail="Idempotency-Key must be 8-128 safe ASCII characters",
+        )
+    session = _active_operator_session(request)
+    try:
+        action_id, duplicate = store.create_dry_run(
+            incident_id,
+            action_name,
+            key,
+            decision.policy_version,
+            decision.preconditions,
+            decision.postconditions,
+            int(session["user_id"]) if session is not None and session["user_id"] is not None else None,
+        )
+    except IdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except IncidentNotOpen as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "action_id": action_id,
         "incident_id": incident_id,
         "action_name": action_name,
+        "idempotency_key": key,
+        "duplicate": duplicate,
         "status": "simulated",
+        "decision": decision.decision,
+        "policy_version": decision.policy_version,
+        "reason": decision.reason,
+        "preconditions": list(decision.preconditions),
+        "postconditions": list(decision.postconditions),
+        "approval_required": decision.approval_required,
+        "live_execution_enabled": decision.live_execution_enabled,
         "executed": False,
         "message": "Simulation recorded. No external notification or production change occurred.",
     }
