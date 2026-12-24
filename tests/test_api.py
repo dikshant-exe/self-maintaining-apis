@@ -176,7 +176,7 @@ def test_prometheus_metrics_endpoint_returns_windowed_gauges(client):
 def test_readiness_and_dashboard_are_served(client):
     assert client.get("/ready").json()["status"] == "ready"
     config = client.get("/v1/config").json()
-    assert config["database_schema_version"] == 2
+    assert config["database_schema_version"] == 3
     assert config["max_routes_per_service"] == 500
     dashboard = client.get("/")
     assert dashboard.status_code == 200
@@ -544,22 +544,29 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
     )
     assert store.insert_event(preserved_event)
     with store.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 2
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 3
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
+        ).fetchone() is not None
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='operator_sessions'"
         ).fetchone() is not None
 
     # Simulate a database created by v0.3 (schema v1) and verify the v0.4
     # migration creates dependency storage before advancing the schema version.
     with sqlite3.connect(database_path) as db:
         db.execute("DROP TABLE dependency_spans")
+        db.execute("DROP TABLE operator_sessions")
         db.execute("PRAGMA user_version = 1")
 
     upgraded = Store(database_path)
     with upgraded.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 2
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 3
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
+        ).fetchone() is not None
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='operator_sessions'"
         ).fetchone() is not None
     assert [
         row["event_id"]
@@ -1027,3 +1034,175 @@ def test_client_only_otlp_export_can_raise_dependency_incident_without_request_s
     assert len(incidents) == 1
     assert incidents[0]["kind"] == "dependency_error_rate:service:payments-api:POST"
     assert incidents[0]["details"]["error_count"] == 10
+
+
+
+def test_operator_read_endpoints_reject_ingestion_token_without_operator_session(client):
+    client.cookies.clear()
+    protected_gets = [
+        "/v1/config",
+        "/v1/overview",
+        "/v1/services",
+        "/v1/services/checkout-api/status",
+        "/v1/services/checkout-api/slo",
+        "/v1/services/checkout-api/routes",
+        "/v1/dependencies",
+        "/v1/services/checkout-api/dependencies",
+        "/v1/incidents",
+        "/v1/actions",
+        "/v1/events",
+        "/v1/events/example-event/dependencies",
+        "/metrics",
+    ]
+    for path in protected_gets:
+        response = client.get(path)
+        assert response.status_code == 401, path
+
+    # Health probes intentionally remain unauthenticated for orchestrators.
+    assert client.get("/health").status_code == 200
+    assert client.get("/ready").status_code == 200
+
+    # A valid service-ingestion bearer token is not an operator credential.
+    response = client.post(
+        "/v1/auth/login",
+        json={"access_token": "checkout-test-token-0123456789abcdef-012345"},
+    )
+    assert response.status_code == 401
+
+
+def test_operator_login_creates_httponly_session_and_logout_revokes_it(client):
+    client.cookies.clear()
+    login = client.post(
+        "/v1/auth/login",
+        json={"access_token": "operator-test-secret-0123456789abcdef-012345"},
+    )
+    assert login.status_code == 200
+    assert login.json()["authenticated"] is True
+    client.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
+    cookie = login.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert "secure" not in cookie
+    raw_session = client.cookies.get("api_steward_session")
+    assert raw_session
+    import hashlib
+
+    from api_steward.main import settings, store
+
+    session_hash = hashlib.sha256(raw_session.encode("utf-8")).hexdigest()
+    expected_fingerprint = hashlib.sha256(settings.operator_access_token.encode("ascii")).hexdigest()
+    with store.connect() as db:
+        row = db.execute(
+            "SELECT session_hash, credential_fingerprint FROM operator_sessions WHERE session_hash = ?",
+            (session_hash,),
+        ).fetchone()
+    assert row is not None
+    assert row["credential_fingerprint"] == expected_fingerprint
+    assert raw_session not in str(dict(row))
+
+    session = client.get("/v1/auth/session")
+    assert session.status_code == 200
+    assert session.json()["authenticated"] is True
+
+    protected = client.get("/v1/overview")
+    assert protected.status_code == 200
+
+    logout = client.post("/v1/auth/logout")
+    assert logout.status_code == 204
+    assert client.get("/v1/auth/session").json()["authenticated"] is False
+    assert client.get("/v1/overview").status_code == 401
+
+
+def test_operator_session_expiry_is_enforced_from_database(client):
+    import hashlib
+    from datetime import timedelta
+
+    from api_steward.main import settings, store
+
+    client.cookies.clear()
+    raw_token = "test-expired-operator-session-token"
+    session_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    credential_fingerprint = hashlib.sha256(settings.operator_access_token.encode("ascii")).hexdigest()
+    store.create_operator_session(
+        session_hash,
+        credential_fingerprint,
+        now - timedelta(hours=2),
+        now - timedelta(hours=1),
+    )
+    client.cookies.set("api_steward_session", raw_token)
+
+    assert client.get("/v1/auth/session").json()["authenticated"] is False
+    assert client.get("/v1/overview").status_code == 401
+    with store.connect() as db:
+        assert db.execute(
+            "SELECT 1 FROM operator_sessions WHERE session_hash = ?",
+            (session_hash,),
+        ).fetchone() is None
+
+
+def test_operator_reads_fail_closed_when_no_operator_secret_is_configured(client, monkeypatch):
+    from dataclasses import replace
+
+    from api_steward.main import settings
+
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(settings, operator_access_token=""),
+    )
+    response = client.get("/v1/overview")
+    assert response.status_code == 503
+
+
+
+def test_operator_token_rotation_invalidates_existing_sessions_immediately(client, monkeypatch):
+    from dataclasses import replace
+
+    from api_steward.main import settings
+
+    assert client.get("/v1/overview").status_code == 200
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(settings, operator_access_token="rotated-operator-secret-0123456789abcdef"),
+    )
+    assert client.get("/v1/overview").status_code == 401
+
+
+
+def test_operator_mutations_require_session_bound_csrf_token(client):
+    csrf_token = client.headers["X-CSRF-Token"]
+    del client.headers["X-CSRF-Token"]
+    missing = client.post("/v1/auth/logout")
+    assert missing.status_code == 403
+
+    client.headers["X-CSRF-Token"] = "not-the-session-token"
+    invalid = client.post("/v1/auth/logout")
+    assert invalid.status_code == 403
+
+    session = client.get("/v1/auth/session")
+    assert session.json()["csrf_token"] == csrf_token
+    client.headers["X-CSRF-Token"] = csrf_token
+    assert client.post("/v1/auth/logout").status_code == 204
+
+
+
+def test_demo_seed_requires_operator_session_and_csrf_protection(client):
+    from datetime import timedelta
+
+    from api_steward.main import store
+
+    client.cookies.clear()
+    assert client.post("/v1/demo/seed").status_code == 401
+
+    login = client.post(
+        "/v1/auth/login",
+        json={"access_token": "operator-test-secret-0123456789abcdef-012345"},
+    )
+    assert login.status_code == 200
+    client.headers["X-CSRF-Token"] = login.json()["csrf_token"]
+
+    result = client.post("/v1/demo/seed")
+    assert result.status_code == 202
+    assert result.json()["accepted"] == 60
+    assert result.json()["duplicates"] == 0
+    assert store.summary_since(datetime.now(timezone.utc) - timedelta(minutes=5))["request_count"] == 60

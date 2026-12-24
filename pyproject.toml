@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "self-maintaining-apis"
-version = "0.5.0"
+version = "0.6.0"
 description = "A policy-governed API reliability engine"
 readme = "README.md"
 requires-python = ">=3.11"

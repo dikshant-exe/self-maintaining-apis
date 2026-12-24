@@ -23,6 +23,9 @@ const state = {
   notice: '',
 }
 
+let authenticated = false
+let operatorCsrfToken = ''
+
 const $ = (selector) => document.querySelector(selector)
 const root = $('#page-content')
 
@@ -86,11 +89,20 @@ function renderNotice() {
 }
 
 async function apiRequest(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && operatorCsrfToken) {
+    headers['X-CSRF-Token'] = operatorCsrfToken
+  }
   const response = await fetch(path, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    credentials: 'same-origin',
+    headers,
   })
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith('/v1/auth/')) {
+      showLoginScreen(true)
+    }
     let detail = `Request failed (${response.status})`
     try { detail = (await response.json()).detail || detail } catch { /* no JSON error body */ }
     throw new Error(detail)
@@ -110,7 +122,7 @@ const api = {
   requestDependencies: (eventId) => apiRequest(`/v1/events/${encodeURIComponent(eventId)}/dependencies`),
   recommendation: (id) => apiRequest(`/v1/incidents/${id}/recommendation`),
   dryRun: (id) => apiRequest(`/v1/incidents/${id}/actions/dry-run`, { method: 'POST' }),
-  batch: (events) => apiRequest('/v1/events/batch', { method: 'POST', body: JSON.stringify({ events }) }),
+  seedDemo: () => apiRequest('/v1/demo/seed', { method: 'POST' }),
 }
 
 async function refresh({ quiet = false } = {}) {
@@ -439,47 +451,26 @@ function renderActions() {
 function renderSettings() {
   root.innerHTML = `${pageHeading('CONFIGURATION', 'A small control plane, intentionally.', 'Local development configuration and the integrations that shape the next milestones.')}
     <div class="settings-grid">
-      <section class="panel settings-panel"><div class="panel-kicker">CONTROL PLANE</div><h2>Connection</h2><div class="setting-row"><div><strong>API endpoint</strong><small>Same-origin local FastAPI server</small></div><code>127.0.0.1:8000</code></div><div class="setting-row"><div><strong>Dashboard refresh</strong><small>Periodic read-only refresh</small></div><code>30 seconds</code></div><div class="setting-row"><div><strong>Last successful sync</strong><small>Dashboard response</small></div><code>${state.lastUpdated ? dateTime(state.lastUpdated) : 'Not connected'}</code></div><div class="setting-row"><div><strong>Persistence</strong><small>Single-node development store</small></div><code>SQLite · WAL</code></div><div class="setting-row"><div><strong>Readiness endpoint</strong><small>Database connection check</small></div><code>/ready</code></div></section>
+      <section class="panel settings-panel"><div class="panel-kicker">CONTROL PLANE</div><h2>Connection</h2><div class="setting-row"><div><strong>API endpoint</strong><small>Same-origin local FastAPI server</small></div><code>127.0.0.1:8000</code></div><div class="setting-row"><div><strong>Dashboard refresh</strong><small>Periodic read-only refresh</small></div><code>30 seconds</code></div><div class="setting-row"><div><strong>Last successful sync</strong><small>Dashboard response</small></div><code>${state.lastUpdated ? dateTime(state.lastUpdated) : 'Not connected'}</code></div><div class="setting-row"><div><strong>Persistence</strong><small>Single-node development store</small></div><code>SQLite · WAL</code></div><div class="setting-row"><div><strong>Readiness endpoint</strong><small>Database connection check</small></div><code>/ready</code></div><div class="setting-row"><div><strong>Operator session</strong><small>Shared secret · HttpOnly cookie · session-bound CSRF</small></div><code>${state.config?.operator_authentication_configured ? Math.round((state.config.operator_session_ttl_seconds || 0) / 3600) + 'h expiry' : 'Not configured'}</code></div></section>
       <section class="panel settings-panel"><div class="panel-kicker">DETECTION POLICY</div><h2>Current signal thresholds</h2><div class="setting-row"><div><strong>Detection window</strong><small>Rolling event window</small></div><code>${state.config?.detection_window_seconds ?? '—'} seconds</code></div><div class="setting-row"><div><strong>Minimum samples</strong><small>Before request or dependency signals evaluate</small></div><code>${state.config?.minimum_samples ?? '—'} requests</code></div><div class="setting-row"><div><strong>5xx error-rate threshold</strong><small>Request and dependency error-rate threshold</small></div><code>${state.config ? percent(state.config.error_rate_threshold) : '—'}</code></div><div class="setting-row"><div><strong>p95 latency threshold</strong><small>Warning threshold</small></div><code>${state.config ? latency(state.config.p95_latency_threshold_ms) : '—'}</code></div><div class="setting-row"><div><strong>Availability SLO</strong><small>Rolling service budget window</small></div><code>${state.config ? percent(state.config.availability_slo, 1) : '—'} · ${state.config?.slo_window_days ?? '—'} days</code></div></section>
       <section class="panel settings-panel"><div class="panel-kicker">DATA LIFECYCLE</div><h2>Retention policy</h2><div class="setting-row"><div><strong>Request telemetry</strong><small>Time-series event history</small></div><code>${state.config?.event_retention_days ?? '—'} days</code></div><div class="setting-row"><div><strong>Resolved incidents</strong><small>Open incidents are always retained</small></div><code>${state.config?.resolved_incident_retention_days ?? '—'} days</code></div><div class="setting-row"><div><strong>Simulation records</strong><small>Dry-run action history</small></div><code>${state.config?.dry_run_retention_days ?? '—'} days</code></div><div class="setting-row"><div><strong>Cleanup interval</strong><small>Runs on startup and periodically</small></div><code>${state.config?.retention_cleanup_interval_seconds == null ? '—' : Math.round(state.config.retention_cleanup_interval_seconds / 60) + ' min'}</code></div><div class="setting-row"><div><strong>Storage schema</strong><small>SQLite user_version</small></div><code>v${state.config?.database_schema_version ?? '—'}</code></div><div class="setting-row"><div><strong>Route templates per service</strong><small>Distinct paths inside the event-retention window</small></div><code>${state.config?.max_routes_per_service ?? '—'}</code></div></section>
-      <section class="panel settings-panel"><div class="panel-kicker">TELEMETRY</div><h2>Open standards</h2><div class="integration-row"><span class="integration-mark">OT</span><div><strong>OpenTelemetry traces</strong><small>OTLP/HTTP JSON server-span ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">API</span><div><strong>Normalized event API</strong><small>Single and batched event ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">P</span><div><strong>Prometheus scrape endpoint</strong><small>Windowed service gauges at /metrics</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">OAS</span><div><strong>OpenAPI contract inventory</strong><small>Spec import and schema drift checks</small></div><span class="planned-tag">Planned</span></div></section>
+      <section class="panel settings-panel"><div class="panel-kicker">TELEMETRY</div><h2>Open standards</h2><div class="integration-row"><span class="integration-mark">OT</span><div><strong>OpenTelemetry traces</strong><small>OTLP/HTTP JSON SERVER and CLIENT span ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">API</span><div><strong>Normalized event API</strong><small>Single and batched event ingestion</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">P</span><div><strong>Prometheus scrape endpoint</strong><small>Windowed service gauges at /metrics</small></div><span class="setting-badge">Available</span></div><div class="integration-row"><span class="integration-mark">OAS</span><div><strong>OpenAPI contract inventory</strong><small>Spec import and schema drift checks</small></div><span class="planned-tag">Planned</span></div></section>
       <section class="panel settings-panel"><div class="panel-kicker">LOCAL DEMO</div><h2>Controlled traffic generator</h2><p class="note-copy">Generate sample request events for four local services: a payment API with elevated 5xx responses, a catalog API with high latency, and two healthy APIs. The generator writes only to this development database.</p><button class="button button-primary" id="seed-settings" ${state.seeding ? 'disabled' : ''}>＋  ${state.seeding ? 'Generating…' : 'Generate demo telemetry'}</button><div class="setting-row" style="margin-top:14px"><div><strong>External notifications</strong><small>Not configured</small></div><span class="setting-badge disabled">Disabled</span></div><div class="setting-row"><div><strong>Live remediation</strong><small>No execution adapter available</small></div><span class="setting-badge disabled">Disabled</span></div></section>
-    </div><div class="footer-note">This prototype is intended for local development or a trusted, isolated environment. It does not yet include user authentication or tenant isolation; do not expose it to the public internet.</div>`
+    </div><div class="footer-note">The console requires one shared operator secret, but does not yet provide per-user identity, role-based access or tenant isolation. Keep it local or behind a trusted private network and a TLS-terminating reverse proxy.</div>`
   $('#seed-settings').addEventListener('click', () => void seedDemo())
 }
 
 async function seedDemo() {
-  if (state.seeding) return
   state.seeding = true
   render()
-  const now = Date.now()
-  const specs = [
-    { service: 'payments-api', route: '/v1/payments', method: 'POST', failed: 5, slow: 0, base: 260 },
-    { service: 'catalog-api', route: '/v1/catalog/items', method: 'GET', failed: 1, slow: 5, base: 240 },
-    { service: 'identity-api', route: '/v1/sessions', method: 'POST', failed: 0, slow: 0, base: 115 },
-    { service: 'webhook-api', route: '/v1/webhooks/deliver', method: 'POST', failed: 0, slow: 0, base: 185 },
-  ]
-  const events = []
-  for (const spec of specs) {
-    for (let index = 0; index < 15; index += 1) {
-      const failed = index < spec.failed
-      const slow = index >= 8 && index < 8 + spec.slow
-      events.push({
-        event_id: `demo-${now}-${spec.service}-${index}`,
-        service: spec.service,
-        route: spec.route,
-        method: spec.method,
-        status_code: failed ? 503 : 200,
-        latency_ms: slow ? 1450 + index * 19 : spec.base + ((index * 23) % 150),
-        observed_at: new Date(now - (14 - index) * 1000).toISOString(),
-      })
-    }
-  }
   try {
-    const result = await api.batch(events)
-    showNotice(`${result.accepted} sample events accepted; ${result.duplicates} duplicates ignored. Health signals updated.`)
-    await refresh({ quiet: true })
+    const result = await api.seedDemo()
+    showNotice(
+      `${result.accepted} sample events accepted; ${result.duplicates} duplicates ignored. `
+      + `${result.active_incidents} active incidents now have evidence.`,
+    )
     state.page = 'overview'
+    await refresh({ quiet: true })
   } catch (error) {
     showNotice(`Demo ingestion failed: ${error.message}`)
   } finally {
@@ -509,5 +500,65 @@ function render() {
   else renderSettings()
 }
 
-void refresh()
-window.setInterval(() => { if (!document.hidden) void refresh({ quiet: true }) }, 30_000)
+function showLoginScreen(visible) {
+  authenticated = !visible
+  if (visible) operatorCsrfToken = ''
+  $('#login-screen').hidden = !visible
+  $('#logout-button').hidden = visible
+  $('#page-content').setAttribute('aria-hidden', visible ? 'true' : 'false')
+  if (visible) {
+    window.setTimeout(() => $('#operator-access-token')?.focus(), 0)
+  }
+}
+
+$('#login-form').addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const button = $('#login-submit')
+  const error = $('#login-error')
+  button.disabled = true
+  button.textContent = 'Verifying…'
+  error.hidden = true
+  try {
+    const loginResult = await apiRequest('/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ access_token: $('#operator-access-token').value }),
+    })
+    operatorCsrfToken = loginResult.csrf_token || ''
+    $('#operator-access-token').value = ''
+    showLoginScreen(false)
+    await refresh()
+  } catch (loginError) {
+    error.textContent = loginError instanceof Error ? loginError.message : 'Operator login failed.'
+    error.hidden = false
+  } finally {
+    button.disabled = false
+    button.textContent = 'Unlock console'
+  }
+})
+
+$('#logout-button').addEventListener('click', async () => {
+  try {
+    await apiRequest('/v1/auth/logout', { method: 'POST' })
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : 'Could not close the operator session.')
+  } finally {
+    showLoginScreen(true)
+  }
+})
+
+async function boot() {
+  try {
+    const session = await apiRequest('/v1/auth/session')
+    operatorCsrfToken = session.csrf_token || ''
+    showLoginScreen(!session.authenticated)
+    if (session.authenticated) await refresh()
+  } catch (error) {
+    showLoginScreen(true)
+    showNotice(error instanceof Error ? error.message : 'Could not check operator session.')
+  }
+}
+
+void boot()
+window.setInterval(() => {
+  if (authenticated && !document.hidden) void refresh({ quiet: true })
+}, 30_000)

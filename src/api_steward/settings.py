@@ -57,6 +57,12 @@ class Settings:
         default_factory=lambda: _environment_bool("API_STEWARD_INGEST_AUTH_REQUIRED", True)
     )
     service_ingest_tokens: dict[str, str] = field(default_factory=_load_service_ingest_tokens)
+    operator_access_token: str = field(
+        default_factory=lambda: os.getenv("API_STEWARD_OPERATOR_ACCESS_TOKEN", "").strip()
+    )
+    operator_session_ttl_seconds: int = int(
+        os.getenv("API_STEWARD_OPERATOR_SESSION_TTL_SECONDS", "28800")
+    )
     max_ingest_requests_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE", "120"))
     max_ingest_events_per_minute: int = int(os.getenv("API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE", "6000"))
     max_routes_per_service: int = int(os.getenv("API_STEWARD_MAX_ROUTES_PER_SERVICE", "500"))
@@ -84,6 +90,14 @@ class Settings:
             raise ValueError("SLO_WINDOW_DAYS must be between 1 and 90")
         if not 1024 <= self.max_otlp_body_bytes <= 50 * 1024 * 1024:
             raise ValueError("MAX_OTLP_BODY_BYTES must be between 1 KiB and 50 MiB")
+        if self.operator_access_token and (
+            len(self.operator_access_token) < 32 or not self.operator_access_token.isascii()
+        ):
+            raise ValueError(
+                "API_STEWARD_OPERATOR_ACCESS_TOKEN must contain at least 32 ASCII characters"
+            )
+        if not 300 <= self.operator_session_ttl_seconds <= 86400:
+            raise ValueError("API_STEWARD_OPERATOR_SESSION_TTL_SECONDS must be between 300 and 86400")
         if not 1 <= self.max_ingest_requests_per_minute <= 100_000:
             raise ValueError("API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE must be between 1 and 100000")
         if not 1 <= self.max_ingest_events_per_minute <= 1_000_000:
@@ -107,6 +121,8 @@ class Settings:
                 raise ValueError("each ingest token must contain at least 32 ASCII characters")
         if len(set(self.service_ingest_tokens.values())) != len(self.service_ingest_tokens):
             raise ValueError("each service must use a unique ingest token")
+        if self.operator_access_token and self.operator_access_token in self.service_ingest_tokens.values():
+            raise ValueError("operator access token must be distinct from all service-ingestion tokens")
 
     def ensure_data_directory(self) -> None:
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)

@@ -59,3 +59,30 @@ def test_event_retention_must_cover_the_configured_slo_window():
 def test_route_cardinality_setting_rejects_out_of_range_values(value):
     with pytest.raises(ValueError, match="MAX_ROUTES_PER_SERVICE"):
         Settings(max_routes_per_service=value)
+
+
+
+def test_operator_access_token_requires_a_long_ascii_secret():
+    with pytest.raises(ValueError, match="at least 32 ASCII characters"):
+        Settings(operator_access_token="short")
+
+    with pytest.raises(ValueError, match="at least 32 ASCII characters"):
+        Settings(operator_access_token="é" * 40)
+
+    config = Settings(operator_access_token="operator-secret-0123456789abcdef-012345")
+    assert config.operator_access_token.startswith("operator-secret")
+
+def test_operator_access_token_must_differ_from_service_ingestion_tokens():
+    shared_token = "shared-secret-0123456789abcdef-012345"
+    with pytest.raises(ValueError, match="distinct from all service-ingestion"):
+        Settings(
+            operator_access_token=shared_token,
+            service_ingest_tokens={"orders-api": shared_token},
+        )
+
+
+
+@pytest.mark.parametrize("ttl", [0, 299, 86401])
+def test_operator_session_ttl_rejects_out_of_range_values(ttl):
+    with pytest.raises(ValueError, match="SESSION_TTL_SECONDS"):
+        Settings(operator_session_ttl_seconds=ttl)

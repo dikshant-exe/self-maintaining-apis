@@ -122,3 +122,12 @@ class DependencySpan(BaseModel):
         if normalized > datetime.now(timezone.utc) + timedelta(minutes=2):
             raise ValueError("observed_at is too far in the future")
         return normalized
+
+
+
+class OperatorLogin(BaseModel):
+    """Shared operator secret submitted only to create an HttpOnly browser session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    access_token: str = Field(min_length=32, max_length=1024)

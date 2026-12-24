@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +27,7 @@ from api_steward.models import (
     EventBatch,
     EventBatchAccepted,
     IncidentOut,
+    OperatorLogin,
     RecommendationOut,
     RequestEvent,
     ServiceStatus,
@@ -83,7 +86,7 @@ async def app_lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="API Steward",
     summary="A policy-governed API reliability engine",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=app_lifespan,
     description=(
         "OpenTelemetry-compatible trace ingestion, deterministic service signals, "
@@ -102,7 +105,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"],
 )
 
 
@@ -153,6 +156,144 @@ def _authorize_service(service: str, authenticated_service: str | None) -> None:
             status_code=403,
             detail="Credential is not authorized for this service",
         )
+
+
+OPERATOR_SESSION_COOKIE = "api_steward_session"
+
+
+def _operator_session_hash(request: Request) -> str | None:
+    session_token = request.cookies.get(OPERATOR_SESSION_COOKIE)
+    if not session_token or len(session_token) > 256:
+        return None
+    return hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+
+
+def _operator_csrf_token(request: Request) -> str | None:
+    session_token = request.cookies.get(OPERATOR_SESSION_COOKIE)
+    if not session_token or not settings.operator_access_token:
+        return None
+    return hmac.new(
+        settings.operator_access_token.encode("ascii"),
+        session_token.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _active_operator_session(request: Request) -> Any | None:
+    if not settings.operator_access_token:
+        return None
+    session_hash = _operator_session_hash(request)
+    if session_hash is None:
+        return None
+    credential_fingerprint = hashlib.sha256(
+        settings.operator_access_token.encode("ascii")
+    ).hexdigest()
+    return store.get_operator_session(
+        session_hash,
+        credential_fingerprint,
+        datetime.now(timezone.utc),
+    )
+
+
+def require_operator_session(request: Request) -> None:
+    """Fail closed for every operator read or control-plane action."""
+    if not settings.operator_access_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Operator authentication is not configured; set API_STEWARD_OPERATOR_ACCESS_TOKEN",
+        )
+    if _active_operator_session(request) is None:
+        raise HTTPException(
+            status_code=401,
+            detail="A valid operator session is required",
+            headers={"WWW-Authenticate": "Session"},
+        )
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        expected_csrf = _operator_csrf_token(request)
+        provided_csrf = request.headers.get("x-csrf-token", "")
+        if not expected_csrf or not hmac.compare_digest(provided_csrf, expected_csrf):
+            raise HTTPException(status_code=403, detail="A valid session-bound CSRF token is required")
+
+
+@app.post("/v1/auth/login")
+def operator_login(
+    payload: OperatorLogin,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """Exchange the environment-held operator secret for a short-lived browser session."""
+    expected = settings.operator_access_token
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Operator authentication is not configured",
+        )
+    if not hmac.compare_digest(payload.access_token, expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid operator credential",
+        )
+
+    now = datetime.now(timezone.utc)
+    session_token = secrets.token_urlsafe(32)
+    session_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+    expires_at = now + timedelta(seconds=settings.operator_session_ttl_seconds)
+    credential_fingerprint = hashlib.sha256(expected.encode("ascii")).hexdigest()
+    store.create_operator_session(
+        session_hash,
+        credential_fingerprint,
+        now,
+        expires_at,
+    )
+    response.set_cookie(
+        key=OPERATOR_SESSION_COOKIE,
+        value=session_token,
+        max_age=settings.operator_session_ttl_seconds,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="strict",
+        path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "authenticated": True,
+        "expires_at": expires_at.isoformat(),
+        "session_ttl_seconds": settings.operator_session_ttl_seconds,
+        "csrf_token": _operator_csrf_token(request),
+    }
+
+
+@app.get("/v1/auth/session")
+def operator_session_status(request: Request, response: Response) -> dict[str, Any]:
+    """Return only whether this browser has an active operator session."""
+    session = _active_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "authenticated": session is not None,
+        "expires_at": session["expires_at"] if session is not None else None,
+        "csrf_token": _operator_csrf_token(request) if session is not None else None,
+    }
+
+
+@app.post(
+    "/v1/auth/logout",
+    status_code=204,
+    dependencies=[Depends(require_operator_session)],
+)
+def operator_logout(request: Request, response: Response) -> Response:
+    session_hash = _operator_session_hash(request)
+    if session_hash is not None:
+        store.revoke_operator_session(session_hash)
+    response.delete_cookie(
+        key=OPERATOR_SESSION_COOKIE,
+        path="/",
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="strict",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.status_code = 204
+    return response
 
 
 def _enforce_ingest_quota(service: str, event_cost: int) -> None:
@@ -236,6 +377,66 @@ def _evaluate_services(service_names: set[str]) -> int:
     for service_name in service_names:
         detector.evaluate(service_name, now=now)
     return sum(store.active_incident_count(service_name) for service_name in service_names)
+
+
+@app.post(
+    "/v1/demo/seed",
+    status_code=202,
+    dependencies=[Depends(require_operator_session)],
+)
+def seed_demo_telemetry() -> dict[str, int]:
+    """Generate a fixed, local-only demonstration dataset without exposing service tokens."""
+    now = datetime.now(timezone.utc)
+    run_id = secrets.token_hex(8)
+    specifications = [
+        {
+            "service": "payments-api",
+            "route": "/v1/payments/charge",
+            "method": "POST",
+            "failed": 5,
+            "slow": 0,
+            "base": 260,
+        },
+        {"service": "catalog-api", "route": "/v1/catalog/items", "method": "GET", "failed": 1, "slow": 5, "base": 240},
+        {"service": "identity-api", "route": "/v1/sessions", "method": "POST", "failed": 0, "slow": 0, "base": 115},
+        {
+            "service": "webhook-api",
+            "route": "/v1/webhooks/deliver",
+            "method": "POST",
+            "failed": 0,
+            "slow": 0,
+            "base": 185,
+        },
+    ]
+    events: list[RequestEvent] = []
+    for specification in specifications:
+        for index in range(15):
+            failed = index < specification["failed"]
+            slow = 8 <= index < 8 + specification["slow"]
+            latency_ms = (
+                1450 + index * 19
+                if slow
+                else specification["base"] + ((index * 23) % 150)
+            )
+            events.append(
+                RequestEvent(
+                    event_id=f"demo-{run_id}-{specification['service']}-{index}",
+                    service=specification["service"],
+                    route=specification["route"],
+                    method=specification["method"],
+                    status_code=503 if failed else 200,
+                    latency_ms=latency_ms,
+                    observed_at=now - timedelta(seconds=14 - index),
+                )
+            )
+    accepted = _insert_ingest_events(events)
+    services = {event.service for event in events}
+    active_incidents = _evaluate_services(services)
+    return {
+        "accepted": accepted,
+        "duplicates": len(events) - accepted,
+        "active_incidents": active_incidents,
+    }
 
 
 @app.post("/v1/events", response_model=EventAccepted, status_code=202)
@@ -350,7 +551,11 @@ async def ingest_otlp_traces(
     return {}
 
 
-@app.get("/v1/services/{service}/status", response_model=ServiceStatus)
+@app.get(
+    "/v1/services/{service}/status",
+    response_model=ServiceStatus,
+    dependencies=[Depends(require_operator_session)],
+)
 def service_status(service: str) -> ServiceStatus:
     result = detector.evaluate(service)
     if result["sample_count"] < settings.minimum_samples:
@@ -397,12 +602,12 @@ def slo_summary(service: str, now: datetime | None = None) -> dict[str, Any]:
     }
 
 
-@app.get("/v1/services/{service}/slo")
+@app.get("/v1/services/{service}/slo", dependencies=[Depends(require_operator_session)])
 def service_slo(service: str) -> dict[str, Any]:
     return slo_summary(service)
 
 
-@app.get("/v1/services/{service}/routes")
+@app.get("/v1/services/{service}/routes", dependencies=[Depends(require_operator_session)])
 def service_routes(
     service: str,
     window_hours: int = Query(default=24, ge=1, le=168),
@@ -412,7 +617,7 @@ def service_routes(
     return store.route_summaries_since(service, since, until=now)
 
 
-@app.get("/v1/dependencies")
+@app.get("/v1/dependencies", dependencies=[Depends(require_operator_session)])
 def list_dependencies(
     window_hours: int = Query(default=24, ge=1, le=168),
     service: str | None = Query(default=None, max_length=128),
@@ -428,7 +633,7 @@ def list_dependencies(
     )
 
 
-@app.get("/v1/services/{service}/dependencies")
+@app.get("/v1/services/{service}/dependencies", dependencies=[Depends(require_operator_session)])
 def service_dependencies(
     service: str,
     window_hours: int = Query(default=24, ge=1, le=168),
@@ -462,12 +667,12 @@ def incident_to_model(row: Any) -> IncidentOut:
     )
 
 
-@app.get("/v1/incidents", response_model=list[IncidentOut])
+@app.get("/v1/incidents", response_model=list[IncidentOut], dependencies=[Depends(require_operator_session)])
 def list_incidents(service: str | None = Query(default=None, max_length=128)) -> list[IncidentOut]:
     return [incident_to_model(row) for row in store.list_incidents(service)]
 
 
-@app.get("/v1/incidents/{incident_id}", response_model=IncidentOut)
+@app.get("/v1/incidents/{incident_id}", response_model=IncidentOut, dependencies=[Depends(require_operator_session)])
 def get_incident(incident_id: int) -> IncidentOut:
     row = store.get_incident(incident_id)
     if row is None:
@@ -475,7 +680,11 @@ def get_incident(incident_id: int) -> IncidentOut:
     return incident_to_model(row)
 
 
-@app.get("/v1/incidents/{incident_id}/recommendation", response_model=RecommendationOut)
+@app.get(
+    "/v1/incidents/{incident_id}/recommendation",
+    response_model=RecommendationOut,
+    dependencies=[Depends(require_operator_session)],
+)
 def get_recommendation(incident_id: int) -> RecommendationOut:
     row = store.get_incident(incident_id)
     if row is None:
@@ -514,7 +723,11 @@ def get_recommendation(incident_id: int) -> RecommendationOut:
     )
 
 
-@app.post("/v1/incidents/{incident_id}/actions/dry-run", status_code=202)
+@app.post(
+    "/v1/incidents/{incident_id}/actions/dry-run",
+    status_code=202,
+    dependencies=[Depends(require_operator_session)],
+)
 def dry_run_action(
     incident_id: int,
     action_name: str = Query(default="notify_owner", max_length=64),
@@ -535,12 +748,12 @@ def dry_run_action(
     }
 
 
-@app.get("/v1/actions")
+@app.get("/v1/actions", dependencies=[Depends(require_operator_session)])
 def list_actions() -> list[dict[str, Any]]:
     return [dict(row) for row in store.list_dry_runs()]
 
 
-@app.get("/v1/overview")
+@app.get("/v1/overview", dependencies=[Depends(require_operator_session)])
 def dashboard_overview(
     window_hours: int = Query(default=24, ge=1, le=168),
 ) -> dict[str, Any]:
@@ -592,7 +805,7 @@ def dashboard_overview(
     }
 
 
-@app.get("/v1/services")
+@app.get("/v1/services", dependencies=[Depends(require_operator_session)])
 def list_services(window_hours: int = Query(default=24, ge=1, le=168)) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     since = now - timedelta(hours=window_hours)
@@ -617,7 +830,7 @@ def list_services(window_hours: int = Query(default=24, ge=1, le=168)) -> list[d
     return result
 
 
-@app.get("/v1/events")
+@app.get("/v1/events", dependencies=[Depends(require_operator_session)])
 def list_events(
     service: str | None = Query(default=None, max_length=128),
     limit: int = Query(default=100, ge=1, le=500),
@@ -638,7 +851,7 @@ def list_events(
     ]
 
 
-@app.get("/v1/events/{event_id}/dependencies")
+@app.get("/v1/events/{event_id}/dependencies", dependencies=[Depends(require_operator_session)])
 def event_dependencies(event_id: str) -> dict[str, Any]:
     """Return redacted CLIENT spans parented to one stored SERVER event."""
     event = store.get_event(event_id)
@@ -674,7 +887,7 @@ def event_dependencies(event_id: str) -> dict[str, Any]:
     }
 
 
-@app.get("/v1/config")
+@app.get("/v1/config", dependencies=[Depends(require_operator_session)])
 def read_configuration() -> dict[str, Any]:
     """Expose non-secret runtime policy values for the local dashboard."""
     return {
@@ -688,6 +901,8 @@ def read_configuration() -> dict[str, Any]:
         "max_otlp_body_bytes": settings.max_otlp_body_bytes,
         "ingest_authentication_required": settings.ingest_auth_required,
         "configured_service_credentials": len(settings.service_ingest_tokens),
+        "operator_authentication_configured": bool(settings.operator_access_token),
+        "operator_session_ttl_seconds": settings.operator_session_ttl_seconds,
         "max_ingest_requests_per_minute": settings.max_ingest_requests_per_minute,
         "max_ingest_events_per_minute": settings.max_ingest_events_per_minute,
         "max_routes_per_service": settings.max_routes_per_service,
@@ -700,7 +915,7 @@ def read_configuration() -> dict[str, Any]:
     }
 
 
-@app.get("/metrics", include_in_schema=False)
+@app.get("/metrics", include_in_schema=False, dependencies=[Depends(require_operator_session)])
 def prometheus_metrics() -> Response:
     """Expose bounded-window gauges for scraping by Prometheus or an OTel Collector."""
     now = datetime.now(timezone.utc)

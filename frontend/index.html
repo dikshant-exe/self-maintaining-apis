@@ -38,7 +38,7 @@
           <div><strong id="connection-label">Connecting</strong><small id="connection-detail">Checking control plane</small></div>
           <span class="connection-menu">···</span>
         </div>
-        <div class="sidebar-foot"><span>API STEWARD</span><span>0.5.0 · LOCAL</span></div>
+        <div class="sidebar-foot"><span>API STEWARD</span><span>0.6.0 · LOCAL</span></div>
       </div>
     </aside>
     <main class="main-area">
@@ -47,6 +47,7 @@
         <div class="topbar-right">
           <span class="environment-tag"><i></i> Development</span>
           <a class="top-icon" href="/docs" target="_blank" rel="noreferrer" title="Open API reference" aria-label="Open API reference">↗</a>
+          <button class="top-icon logout-button" id="logout-button" type="button" title="Lock operator console" aria-label="Lock operator console" hidden>⇥</button>
           <span class="avatar">DS</span>
         </div>
       </header>
@@ -62,6 +63,21 @@
         </div>
       </div>
     </main>
+  </div>
+  <div class="login-screen" id="login-screen" hidden>
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="login-brand"><span class="brand-symbol"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 18h6l3-9 5 16 4-10h6"/></svg></span><span><strong>steward</strong><small>API RELIABILITY</small></span></div>
+      <div class="eyebrow">OPERATOR ACCESS</div>
+      <h1 id="login-title">Your console is locked.</h1>
+      <p>Enter the operator access token configured for this API Steward instance. Service-ingestion credentials do not grant console access.</p>
+      <form id="login-form">
+        <label for="operator-access-token">Operator access token</label>
+        <input id="operator-access-token" name="access_token" type="password" minlength="32" maxlength="1024" autocomplete="current-password" spellcheck="false" required>
+        <button class="button button-primary" id="login-submit" type="submit">Unlock console</button>
+        <p class="login-error" id="login-error" role="alert" hidden></p>
+      </form>
+      <div class="login-foot">Short-lived HttpOnly session · SameSite cookie · CSRF protected</div>
+    </section>
   </div>
   <script type="module" src="/static/app.js"></script>
 </body>

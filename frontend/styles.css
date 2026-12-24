@@ -5,3 +5,28 @@
 @media(max-width:420px){.metric-grid{grid-template-columns:1fr 1fr}.metric-detail{font-size:9px}.metric-value{font-size:20px}.breadcrumb{gap:7px}.avatar{width:26px;height:26px}}
 
 .telemetry-state{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;background:#77898e}.telemetry-state.fresh{background:var(--mint);box-shadow:0 0 0 3px #7de3c21a}.telemetry-state.stale{background:var(--amber)}.telemetry-state.unknown{background:#81939a}
+
+
+.login-screen{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 50% 0%,#203d40 0%,#111b22 48%,#0b1218 100%);color:var(--text)}
+.login-screen[hidden]{display:none!important}
+.login-card{width:min(100%,440px);padding:34px 32px 26px;border:1px solid #32434a;border-radius:16px;background:#15222b;box-shadow:0 26px 90px #0008}
+.login-brand{display:flex;align-items:center;gap:12px;margin-bottom:36px}
+.login-brand>span:last-child{display:grid;gap:1px}
+.login-brand strong{font-size:22px;letter-spacing:-.8px;color:#e9f2ef}
+.login-brand small{font:9px 'DM Mono',monospace;letter-spacing:1.5px;color:#91aaa6}
+.login-brand .brand-symbol{width:38px;height:38px;display:grid;place-items:center;border-radius:11px;background:#7de3c2}
+.login-brand .brand-symbol svg{width:25px;fill:none;stroke:#101820;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.login-card .eyebrow{font:10px 'DM Mono',monospace;letter-spacing:1.6px;color:#7de3c2}
+.login-card h1{margin:10px 0 8px;font-size:25px;letter-spacing:-.8px;color:#f0f5f2}
+.login-card>p{margin:0 0 24px;color:#a5b6b5;font-size:13px;line-height:1.7}
+.login-card form{display:grid;gap:10px}
+.login-card label{font:10px 'DM Mono',monospace;letter-spacing:.8px;color:#b2c5c1;text-transform:uppercase}
+.login-card input{width:100%;height:44px;padding:0 13px;border:1px solid #40525a;border-radius:7px;background:#0e1920;color:#eff8f4;font:13px 'DM Mono',monospace;outline:none}
+.login-card input:focus{border-color:#7de3c2;box-shadow:0 0 0 3px #7de3c21c}
+.login-card .button{width:100%;justify-content:center;margin-top:4px}
+.login-error{margin:0;color:#f29c9c;font-size:12px;line-height:1.5}
+.login-foot{margin-top:22px;padding-top:16px;border-top:1px solid #2b3b42;color:#81999a;font:9px 'DM Mono',monospace;letter-spacing:.4px}
+.logout-button{border:0;cursor:pointer;font:16px inherit}
+@media(max-width:480px){.login-card{padding:27px 22px 22px}.login-brand{margin-bottom:28px}}
+
+.logout-button[hidden],.login-error[hidden]{display:none!important}

@@ -33,7 +33,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 2:
+            if current_schema > 3:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
@@ -118,6 +118,25 @@ class Store:
                        ON dependency_spans(dependency, observed_at)"""
                 )
                 db.execute("PRAGMA user_version = 2")
+            if current_schema < 3:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    """CREATE TABLE IF NOT EXISTS operator_sessions (
+                        session_hash TEXT PRIMARY KEY,
+                        credential_fingerprint TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL
+                    )"""
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_operator_sessions_expiry "
+                    "ON operator_sessions(expires_at)"
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_operator_sessions_credential "
+                    "ON operator_sessions(credential_fingerprint)"
+                )
+                db.execute("PRAGMA user_version = 3")
 
     def schema_version(self) -> int:
         with self.connect() as db:
@@ -447,6 +466,60 @@ class Store:
             "incidents": max(0, deleted_incidents),
             "quota_buckets": max(0, deleted_quota_buckets),
         }
+
+    def create_operator_session(
+        self,
+        session_hash: str,
+        credential_fingerprint: str,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> None:
+        if len(session_hash) != 64 or len(credential_fingerprint) != 64:
+            raise ValueError("session and credential fingerprints must be SHA-256 hex digests")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """DELETE FROM operator_sessions
+                   WHERE expires_at <= ? OR credential_fingerprint != ?""",
+                (
+                    created_at.astimezone(timezone.utc).isoformat(),
+                    credential_fingerprint,
+                ),
+            )
+            db.execute(
+                """INSERT INTO operator_sessions
+                   (session_hash, credential_fingerprint, created_at, expires_at)
+                   VALUES (?, ?, ?, ?)""",
+                (
+                    session_hash,
+                    credential_fingerprint,
+                    created_at.astimezone(timezone.utc).isoformat(),
+                    expires_at.astimezone(timezone.utc).isoformat(),
+                ),
+            )
+
+    def get_operator_session(
+        self,
+        session_hash: str,
+        credential_fingerprint: str,
+        now: datetime,
+    ) -> sqlite3.Row | None:
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT session_hash, expires_at FROM operator_sessions
+                   WHERE session_hash = ? AND credential_fingerprint = ?""",
+                (session_hash, credential_fingerprint),
+            ).fetchone()
+            if row is None:
+                return None
+            if datetime.fromisoformat(row["expires_at"]) <= now.astimezone(timezone.utc):
+                db.execute("DELETE FROM operator_sessions WHERE session_hash = ?", (session_hash,))
+                return None
+            return row
+
+    def revoke_operator_session(self, session_hash: str) -> None:
+        with self.connect() as db:
+            db.execute("DELETE FROM operator_sessions WHERE session_hash = ?", (session_hash,))
 
     def get_incident(self, incident_id: int) -> sqlite3.Row | None:
         with self.connect() as db:

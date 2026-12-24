@@ -29,15 +29,24 @@ def client(tmp_path, monkeypatch):
         p95_latency_threshold_ms=1000,
         ingest_auth_required=True,
         service_ingest_tokens=tokens,
+        operator_access_token="operator-test-secret-0123456789abcdef-012345",
+        operator_session_ttl_seconds=3600,
     )
     detector = Detector(store, config)
     monkeypatch.setattr("api_steward.main.store", store)
     monkeypatch.setattr("api_steward.main.detector", detector)
     monkeypatch.setattr("api_steward.main.settings", config)
-    return TestClient(
+    test_client = TestClient(
         app,
         headers={"Authorization": f"Bearer {tokens['checkout-api']}"},
     )
+    login = test_client.post(
+        "/v1/auth/login",
+        json={"access_token": config.operator_access_token},
+    )
+    assert login.status_code == 200
+    test_client.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
+    return test_client
 
 
 def event_payload(index: int, *, status_code: int = 200, latency_ms: float = 100.0) -> dict:

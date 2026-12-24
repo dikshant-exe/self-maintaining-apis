@@ -37,3 +37,7 @@ An action is not successful merely because an API call returned 200. The system 
 
 ## Kill switch
 A global disable and per-service disable must prevent new action execution. In-flight operations need defined cancellation/stop behavior. The switch must not depend solely on the application currently being remediated.
+
+
+## Operator boundary
+The console requires a configured operator secret for dashboard reads and control-plane actions. A service-ingestion token is not an operator credential. Browser sessions are short-lived, server-side, and protected by HttpOnly/SameSite cookies plus a session-bound CSRF header for state-changing requests. This is one shared operator identity only: do not treat it as per-user attribution, RBAC or tenant isolation.

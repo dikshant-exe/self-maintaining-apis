@@ -106,3 +106,15 @@ Still missing: user authentication and read-side authorization, token rotation t
 - Dependency incidents resolve after measured recovery or when the edge leaves the rolling window.
 - A CLIENT-only OTLP export can trigger dependency evaluation without creating inbound request events.
 - Low-sample edges are not treated as healthy or as sufficient evidence for a new alert.
+
+
+## v0.6 operator access regressions
+- The environment-held operator secret must be at least 32 ASCII characters and differ from every service-ingestion token.
+- Login creates a short-lived HttpOnly/SameSite=Strict cookie and stores only a SHA-256 session hash plus credential fingerprint.
+- Dashboard, service, incident, configuration, dependency and metrics reads reject requests without an operator session, even when a valid service-ingestion bearer token is present.
+- Health and readiness probes remain public.
+- Logout revokes the server-side session; expired sessions are deleted and rejected.
+- Rotating the configured operator credential invalidates old sessions immediately.
+- State-changing operator endpoints reject missing or invalid session-bound CSRF headers.
+- SQLite v1 databases migrate to v3, creating dependency and operator-session tables while preserving existing event records.
+- Operator authentication fails closed when no operator secret is configured.

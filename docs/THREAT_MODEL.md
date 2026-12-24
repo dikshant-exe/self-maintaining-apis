@@ -29,13 +29,16 @@
 | Cross-tenant data exposure | Confidentiality breach | Tenant-scoped queries, authorization tests, database isolation and audit review before hosted multi-tenancy |
 
 ## Security baseline
-- Authentication before multi-user or network-exposed deployment.
+- A separate operator secret and short-lived HttpOnly sessions protect dashboard/read routes and control-plane actions; service-ingestion tokens are not accepted for operator access.
+- State-changing cookie-authenticated actions require a session-bound CSRF header.
+- Operator sessions store only a SHA-256 hash and are invalidated when the configured operator credential rotates.
+- Per-user identity, RBAC, tenant isolation and audit attribution remain future requirements.
 - TLS for network transport.
 - No secrets in logs or event schemas.
 - Explicit CORS policy for browser UI.
 - Dependency updates and secret scanning in CI.
 - Audit log for all approvals and actions.
-- Separate read and write credentials.
+- Separate read and write credentials. Health/readiness probes are intentionally public; apply network controls and avoid exposing detailed metrics without operator authentication.
 - Safe defaults: no action adapter installed or enabled by default.
 
 ## OTLP ingestion risks and current controls
@@ -44,7 +47,7 @@
 | Oversized OTLP export | Memory/CPU exhaustion | Request body cap via MAX_OTLP_BODY_BYTES; bounded parser (5,000 spans/request); per-service request/event quota; gateway rate limits still needed before shared deployment |
 | Sensitive span attributes | Credentials or user data enter storage | Strict allowlist; discard headers, query strings, events, exception text and arbitrary attributes |
 | Raw path cardinality | Storage/metrics explosion and possible personal data | Prefer http.route; missing route maps to /__unmatched__; normalized API rejects query strings; add quotas later |
-| Non-server span double counting | Misleading request/error SLIs | Only SERVER spans are mapped; CLIENT spans are ignored |
+| Non-server span double counting | Misleading request/error SLIs | SERVER spans feed request SLIs; CLIENT spans are stored separately as redacted dependency evidence and never counted as inbound requests |
 | Forged service identity | False attribution and noisy incidents | Service-scoped bearer token mapping, constant-time token comparison and one-service export boundary; rotate tokens and use TLS outside loopback development |
 | Malformed timestamps | False time-window evaluation | Require timezone-aware times and reject too-future or too-old event times |
 

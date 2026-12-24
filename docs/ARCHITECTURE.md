@@ -82,7 +82,7 @@ The receiver returns OTLP-compatible ExportTraceServiceResponse JSON. It accepts
 The dashboard is served as static HTML/CSS/JavaScript from FastAPI. It polls read-only endpoints every 30 seconds, pauses when the document is hidden, escapes telemetry-derived strings and labels detector and SLO windows separately.
 
 ## Current trust assumptions
-The prototype assumes one trusted local operator. Service-scoped bearer credentials protect ingestion writes only. Read/dashboard endpoints still have no user authentication, tenant boundaries or role model. Keep the API and Collector on localhost or a trusted private network. The default retention worker is single-node SQLite housekeeping, not a compliance archive or distributed lifecycle service.
+The prototype supports one shared operator secret, separate from all service-ingestion credentials. The operator secret exchanges for a short-lived server-side session; SQLite stores only the SHA-256 hash of the random session token and a fingerprint of the configured operator credential. The browser receives an HttpOnly, SameSite=Strict cookie and a session-bound CSRF token for state-changing operator routes. Rotating the configured operator secret invalidates existing sessions immediately. Dashboard/read routes, metrics and dry-run actions require an active operator session. Health and readiness probes remain public. This is not multi-user RBAC or tenant isolation. Keep the API and Collector on localhost or a trusted private network. Apply login rate limiting at the reverse proxy before any shared deployment. The retention worker remains single-node SQLite housekeeping, not a compliance archive or distributed lifecycle service.
 
 
 ## Dependency evidence (v0.4)
@@ -107,3 +107,11 @@ For each source-service/dependency/operation group, the detector calculates the 
 A dependency incident is opened or updated only after the minimum call count is met. Evidence includes the downstream label/type, operation, call count, error count, observed error rate, threshold and window. The alert is resolved when the rate drops below threshold or the edge disappears from the active window. When an edge remains but has too few fresh samples, its previous incident is preserved as unknown rather than assumed healthy.
 
 This is a deterministic signal based on telemetry correlation, not a causal diagnosis. It does not authorize or execute remediation.
+
+
+## Operator session model (v0.6)
+The operator console uses a single configured shared secret, `API_STEWARD_OPERATOR_ACCESS_TOKEN`, distinct from service-ingestion credentials. POST /v1/auth/login compares the supplied secret with `hmac.compare_digest`, generates a random opaque session ID and stores only its SHA-256 hash plus a fingerprint of the configured operator secret. The raw session ID is delivered in an HttpOnly, SameSite=Strict cookie; Secure is set when the application sees HTTPS.
+
+GET /v1/auth/session reports whether the cookie maps to a non-expired session and provides a CSRF token derived from the session ID and operator secret. State-changing operator routes require that token in `X-CSRF-Token`. POST /v1/auth/logout revokes the server-side session. The session query checks the current operator-secret fingerprint, so changing the configured secret immediately invalidates old sessions.
+
+Operator sessions use SQLite schema v3. Schema v1 and v2 upgrade transactionally through the existing dependency-span migration and the new operator-session table migration. Service-ingestion routes continue to use their own bearer credentials and do not accept operator sessions as ingestion credentials.

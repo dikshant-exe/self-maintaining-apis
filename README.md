@@ -6,16 +6,18 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 
 **This is an engineering prototype, not a production self-healing system.** It does not execute infrastructure changes, deploy or roll back code, send notifications, or modify customer data.
 
-## What works in v0.5.0
+## What works in v0.6.0
 
 - FastAPI control plane with liveness and database-readiness endpoints.
 - SQLite persistence in WAL mode for normalized events, redacted dependency spans, incidents and dry-run records.
 - Single-event and single-service batched event ingestion with idempotency.
-- Service-scoped bearer credentials with constant-time token comparisons.
+- Separate service-scoped ingestion credentials and operator-console authentication; service tokens cannot unlock reads or simulations.
+- Short-lived server-side operator sessions stored by SHA-256 session hash, delivered in HttpOnly, SameSite=Strict cookies.
+- Session-bound CSRF protection on state-changing operator actions; rotating the operator secret invalidates existing sessions immediately.
 - Atomic fixed-minute per-service request and event quotas with HTTP 429 / Retry-After.
 - Per-service normalized route-template cardinality caps, evaluated within the event-retention window.
 - Configurable event, resolved-incident and dry-run retention with startup and periodic cleanup.
-- Versioned SQLite schema upgrade from v1 to v2 using `PRAGMA user_version`, including dependency-span storage.
+- Versioned SQLite schema upgrades from v1 to v3 using `PRAGMA user_version`, adding dependency-span storage and hashed operator-session records while preserving existing telemetry and incidents.
 - OTLP/HTTP JSON ingestion for HTTP SERVER and CLIENT spans through an OpenTelemetry Collector.
 - Whitelisted server-span mapping for request events, plus redacted client-span dependency edges. Logical service or technology labels, bounded operation, error outcome and latency are retained; raw URLs, network hosts, SQL text, headers and span status messages are discarded.
 - Five-minute rolling detection for 5xx error rate and p95 latency.
@@ -23,7 +25,7 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 - Incident open/update/resolve lifecycle with structured evidence, including dependency call counts, failures, error rate and detection window.
 - Rolling 5xx-based availability SLO and error-budget calculations.
 - Route-level request summaries, dependency aggregates at `/v1/dependencies` and `/v1/services/{service}/dependencies`, request-to-dependency drill-down at `/v1/events/{event_id}/dependencies`, and Prometheus-compatible /metrics.
-- Responsive local dashboard for overview, services, route evidence, request-level downstream-call drill-down, incidents, simulations and configuration.
+- Responsive local dashboard for overview, services, route evidence, request-level downstream-call drill-down, incidents, simulations and configuration, with an operator login gate and session lock/logout.
 - A dry-run owner-notification action. No external side effect occurs.
 - Automated API, ingestion, configuration and demo-service tests.
 
@@ -32,12 +34,12 @@ API Steward is an early, self-hosted API reliability control plane. It ingests n
 Requires Python 3.11 or newer.
 
 1. Create and activate a virtual environment.
-2. Copy `.env.example` to `.env` and replace the placeholder with a cryptographically random token of at least 32 ASCII characters. Keep `.env` out of Git.
+2. Copy `.env.example` to `.env`. Set `API_STEWARD_OPERATOR_ACCESS_TOKEN` and each service-ingestion token to different cryptographically random secrets of at least 32 ASCII characters. Keep `.env` out of Git.
 3. Export the environment variables from `.env` in your shell, then run: `python -m pip install -e ".[dev]"`.
 4. Run: `uvicorn api_steward.main:app --reload --app-dir src`.
-5. Open http://127.0.0.1:8000/ and the API reference at http://127.0.0.1:8000/docs.
+5. Open http://127.0.0.1:8000/, then unlock the console with the operator token. The API reference is at http://127.0.0.1:8000/docs.
 
-For local unit tests, the test client uses isolated service credentials. To intentionally run an unauthenticated local-only server, set `API_STEWARD_INGEST_AUTH_REQUIRED=false`; never use that setting on a network-exposed instance.
+The operator token protects dashboard reads, metrics and control-plane actions. It is separate from service-ingestion tokens and cannot be disabled by setting `API_STEWARD_INGEST_AUTH_REQUIRED=false`. Sessions expire after eight hours by default. The cookie is marked Secure when the application sees an HTTPS request; configure trusted proxy headers correctly when TLS terminates upstream. Apply login rate limiting at the reverse proxy before any shared deployment. Health and readiness probes remain public for orchestration. This is one shared operator identity, not multi-user RBAC or tenant isolation.
 
 ### Data retention
 

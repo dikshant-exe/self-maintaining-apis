@@ -59,7 +59,7 @@ The Prometheus-compatible /metrics endpoint exposes windowed gauges for requests
 - JSON encoding is required on the Collector-to-API-Steward hop; binary protobuf is not implemented.
 - HTTP SERVER spans with a usable status are converted to request events.
 - CLIENT spans are summarized as redacted dependency edges; request-level child-call correlation is available at GET /v1/events/{event_id}/dependencies. Full trace storage is not implemented.
-- The receiver enforces service-scoped bearer credentials and fixed one-minute per-service request/event quotas. It still has no user-facing tenant model, credential management UI, TLS termination or distributed rate-limit store. Keep it behind a trusted private network or TLS-terminating reverse proxy; do not expose it directly to the public internet. The fixed-window quota can permit a burst at a minute boundary and is a first self-hosted guardrail, not a distributed abuse-control system.
+- The receiver enforces service-scoped bearer credentials and fixed one-minute per-service request/event quotas. The dashboard/read APIs and dry-run controls separately require the shared operator session configured with `API_STEWARD_OPERATOR_ACCESS_TOKEN`. It still has no per-user tenant model, credential management UI, TLS termination or distributed rate-limit store. Keep it behind a trusted private network or TLS-terminating reverse proxy; do not expose it directly to the public internet. The fixed-window quota can permit a burst at a minute boundary and is a first self-hosted guardrail, not a distributed abuse-control system.
 
 
 ## Dependency edge semantics
