@@ -544,7 +544,7 @@ def test_sqlite_schema_version_is_recorded_and_future_versions_are_rejected(tmp_
     )
     assert store.insert_event(preserved_event)
     with store.connect() as db:
-        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 4
+        assert int(db.execute("PRAGMA user_version").fetchone()[0]) == 5
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='dependency_spans'"
         ).fetchone() is not None
