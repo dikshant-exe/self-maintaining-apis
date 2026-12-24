@@ -168,15 +168,19 @@ def _operator_session_hash(request: Request) -> str | None:
     return hashlib.sha256(session_token.encode("utf-8")).hexdigest()
 
 
-def _operator_csrf_token(request: Request) -> str | None:
-    session_token = request.cookies.get(OPERATOR_SESSION_COOKIE)
-    if not session_token or not settings.operator_access_token:
-        return None
+def _csrf_token_for_session(session_token: str) -> str:
     return hmac.new(
         settings.operator_access_token.encode("ascii"),
         session_token.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
+
+
+def _operator_csrf_token(request: Request) -> str | None:
+    session_token = request.cookies.get(OPERATOR_SESSION_COOKIE)
+    if not session_token or not settings.operator_access_token:
+        return None
+    return _csrf_token_for_session(session_token)
 
 
 def _active_operator_session(request: Request) -> Any | None:
@@ -259,7 +263,7 @@ def operator_login(
         "authenticated": True,
         "expires_at": expires_at.isoformat(),
         "session_ttl_seconds": settings.operator_session_ttl_seconds,
-        "csrf_token": _operator_csrf_token(request),
+        "csrf_token": _csrf_token_for_session(session_token),
     }
 
 
