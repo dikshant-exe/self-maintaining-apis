@@ -34,3 +34,14 @@ The console is an operational instrument, not a marketing site or AI chat surfac
 | Red | #ff8d8b | Critical state |
 
 The initial UI is plain HTML, CSS and JavaScript served by FastAPI. This removes a frontend build toolchain from the first self-hosted release. The visual tokens and screen map are documented for future transfer into a design system or interactive prototype without changing backend contracts.
+
+
+## Overview redesign (December 2026)
+The overview is organized around an operational scan rather than a generic KPI-card dashboard:
+- A compact six-field summary strip replaces oversized metric cards.
+- The service inventory is the primary work surface, with each service name opening its existing detail view.
+- Open incidents sit in a dedicated secondary column, with a direct route to the incident desk.
+- Request activity is secondary to the service inventory and uses the existing telemetry timeline.
+- Reliability context is explicit: five-minute detector window, 5xx-based availability proxy, telemetry source and simulation-only remediation.
+- Dependency aggregates are not repeated on the overview; they belong with service investigation where they can be interpreted in context.
+Design references reviewed: Grafana's observability homepage, Datadog's service page, Sentry's issue triage/details and Linear's compact list/navigation patterns. The implementation borrows workflow principles, not their branding or visual assets.
