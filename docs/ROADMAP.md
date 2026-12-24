@@ -12,7 +12,7 @@ Milestones are acceptance-based, not calendar promises. A milestone is complete 
 Exit: focused problem, target user and no unsupported novelty claims.
 
 ## M1 — Deterministic reliability core
-Status: partially implemented in v0.2.0.
+Status: core implemented through v0.7.0; per-service SLO overrides and burn-rate alerts remain open.
 - [x] Normalize and persist request events.
 - [x] Idempotent event ingestion.
 - [x] Rolling-window 5xx and p95 latency detection.
@@ -20,7 +20,9 @@ Status: partially implemented in v0.2.0.
 - [x] Recommendation-only and dry-run action routes.
 - [x] Environment-configurable 5xx SLO estimate and error-budget calculation.
 - [x] Route-level request breakdown and structured incident evidence.
-- [ ] Per-service SLO configuration, retention and migration framework.
+- [ ] Per-service SLO configuration and multi-window burn-rate alerts.
+- [x] Configurable event, dependency-span, resolved-incident and dry-run retention with startup and periodic cleanup.
+- [x] Versioned SQLite migrations through schema v4, including dependency and operator-session/login-throttle state.
 Exit: reproducible detection with complete evidence and tests.
 
 ## M2 — Real telemetry integration
@@ -30,13 +32,13 @@ Status: first trace-ingestion vertical slice implemented.
 - [x] Map HTTP server-span semantic attributes to internal events.
 - [x] Synthetic auto-instrumented FastAPI demo authored.
 - [x] Deterministic OTLP synthetic span sender.
-- [ ] Correlate route spans with downstream dependency spans.
-- [ ] Add redaction, sampling, cardinality and ingestion-rate controls.
-- [ ] Validate Compose runtime on a Docker-capable host.
+- [x] Correlate SERVER request spans with CLIENT dependency spans using trace and parent-span identity.
+- [x] Add dependency redaction, route-cardinality caps and atomic per-service ingestion quotas.
+- [ ] Add explicit sampling controls and validate Compose runtime on a Docker-capable host.
 Exit: a developer can instrument a local FastAPI app with minimal application changes.
 
 ## M3 — Developer experience and operator UI
-Status: initial local dashboard implemented.
+Status: local operator dashboard implemented; onboarding and contract workflows remain open.
 - [x] Service health and route overview.
 - [x] Incident detail with evidence and recommendation guidance.
 - [x] Local Docker Compose files authored.
