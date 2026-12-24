@@ -423,7 +423,7 @@ def operator_session_status(request: Request, response: Response) -> dict[str, A
         "csrf_token": _operator_csrf_token(request) if session is not None else None,
         "user": (
             {"id": session["user_id"], "username": session["username"], "role": session["role"]}
-            if session is not None and session["user_id"] is not None
+            if session is not None
             else None
         ),
     }
