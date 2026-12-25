@@ -94,9 +94,9 @@ def test_each_legacy_schema_version_upgrades_to_current_without_losing_records(
     upgraded = Store(database_path)
     assert upgraded.schema_version() == 7
     with upgraded.connect() as db:
-        assert db.execute(
+        assert tuple(db.execute(
             "SELECT service, route, status_code FROM events WHERE event_id = 'kept-event'"
-        ).fetchone() == ("migration-api", "/health", 200)
+        ).fetchone()) == ("migration-api", "/health", 200)
         assert db.execute(
             "SELECT title FROM incidents WHERE id = ?", (incident_id,)
         ).fetchone()[0] == "Migration preservation test"
