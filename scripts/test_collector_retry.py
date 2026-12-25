@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise Collector queue/retry behavior during a short API Steward outage."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import http.cookiejar
 import json
