@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: sustained large-volume/soak tests, a production-like restore stop/swap/rollback drill, scheduled backup/retention, queue saturation testing and any live action adapter. A local dotenv token rotation helper and bounded Collector retry queue are implemented; the Compose queue is file-backed and tested across a Collector restart. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
+Still missing: sustained large-volume/soak tests, a production-like restore stop/swap/rollback drill, deployment setup/monitoring for the documented host backup schedule, off-host backup replication, queue saturation testing and any live action adapter. A local dotenv token rotation helper and bounded Collector retry queue are implemented; the Compose queue is file-backed and tested across a Collector restart. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
 
 
 ## v0.3 ingestion security regressions
@@ -143,7 +143,7 @@ This verifies the local three-container telemetry path and authenticated read su
 - Existing destinations are refused by default; explicit overwrite is separately tested.
 - Backup tests cover invalid/missing sources, same-path rejection, WAL consistency and owner-only file permissions on POSIX systems.
 - Upgrade tests exercise each supported starting schema version v1 through v6 to current schema v7 and assert preservation of representative event, incident and dry-run records.
-- Restore-to-new-path round-trip tests verify source and restored integrity and preserve records; existing destination and corrupt backup cases are rejected. A production-like stop/swap/rollback drill, scheduled backup automation, backup retention policy and sustained load/soak testing remain release gaps.
+- Restore-to-new-path round-trip tests verify source and restored integrity and preserve records; existing destination and corrupt backup cases are rejected. A production-like stop/swap/rollback drill, deployment installation and monitoring of the documented host schedule, off-host backup replication and sustained load/soak testing remain release gaps. The timestamped snapshot helper and bounded local retention pruning have unit coverage.
 
 
 ## Bounded concurrent API load probe
