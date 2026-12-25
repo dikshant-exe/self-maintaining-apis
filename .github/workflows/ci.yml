@@ -42,9 +42,13 @@ jobs:
           python-version: "3.12"
       - name: Create isolated demo credentials
         run: |
-          echo "API_STEWARD_DEMO_INGEST_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')" >> "$GITHUB_ENV"
+          DEMO_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          ADMIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          echo "::add-mask::$DEMO_TOKEN"
+          echo "::add-mask::$ADMIN_PASSWORD"
+          echo "API_STEWARD_DEMO_INGEST_TOKEN=$DEMO_TOKEN" >> "$GITHUB_ENV"
           echo "API_STEWARD_BOOTSTRAP_ADMIN_USERNAME=ci-admin" >> "$GITHUB_ENV"
-          echo "API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+          echo "API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD=$ADMIN_PASSWORD" >> "$GITHUB_ENV"
       - name: Build and start the Compose stack
         run: docker compose up --build --detach --wait --wait-timeout 180
       - name: Drive real instrumented HTTP traffic
