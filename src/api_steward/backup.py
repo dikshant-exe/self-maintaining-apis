@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from contextlib import closing
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 
