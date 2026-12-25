@@ -135,3 +135,12 @@ Still missing: token rotation tooling, large-volume/soak tests, Collector retry/
 The CI `compose-smoke` job builds and starts the API Steward, Collector and auto-instrumented demo API. It generates isolated per-run ingestion and bootstrap credentials, drives real HTTP requests through the demo API, then authenticates to the operator API and asserts that the expected service, request events and synthetic 5xx responses were persisted. Failure output includes Compose service logs; the stack and its ephemeral database volume are removed at job end.
 
 This verifies the local three-container telemetry path and authenticated read surface. It is not a substitute for production TLS/reverse-proxy testing, sustained load/soak testing, backup/restore drills or multi-host deployment validation.
+
+
+## SQLite backup and migration hardening
+- Online backup uses `sqlite3.Connection.backup()` against a read-only source connection, including committed WAL data from a live database.
+- Backup output is checked with `PRAGMA integrity_check` before atomic publication.
+- Existing destinations are refused by default; explicit overwrite is separately tested.
+- Backup tests cover invalid/missing sources, same-path rejection, WAL consistency and owner-only file permissions on POSIX systems.
+- Upgrade tests exercise each supported starting schema version v1 through v6 to current schema v7 and assert preservation of representative event, incident and dry-run records.
+- Operational restore drills, scheduled backup automation, backup retention policy and sustained load/soak testing remain release gaps.
