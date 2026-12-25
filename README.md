@@ -174,3 +174,6 @@ The helper validates the JSON map, preserves other services, writes the dotenv f
 
 
 The example Collector exporters use a bounded in-memory queue (500 batches, two consumers) and retry transient delivery failures for up to five minutes. Compose CI briefly pauses the API receiver, generates more instrumented traffic, resumes the receiver and verifies that queued events arrive. This does not guarantee delivery across Collector restarts, prolonged outages or queue saturation. Persistent queue storage remains future work.
+
+
+The Compose CI suite also performs an online backup of the running SQLite database, restores it to a separate path, and verifies integrity, schema version and retained telemetry. It does not replace the active database or substitute for a deployment-specific rollback drill.
