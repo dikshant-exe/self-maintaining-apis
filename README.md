@@ -54,7 +54,7 @@ Run tests with: python -m pytest
 
 ## Local telemetry demo
 
-The Compose stack includes the control plane, a pinned OpenTelemetry Collector and an auto-instrumented FastAPI demo service. Before starting, copy `.env.example` to `.env` and set `API_STEWARD_BOOTSTRAP_ADMIN_USERNAME` plus a unique `API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD` of at least 12 characters; Compose uses it to create the first administrator only when the database is empty; after that first successful startup, remove the password from `.env` (Compose accepts it blank on later starts).
+The Compose stack includes the control plane, a pinned OpenTelemetry Collector and an auto-instrumented FastAPI demo service. Before starting, copy `.env.example` to `.env`, generate a unique `API_STEWARD_DEMO_INGEST_TOKEN` with `python -c "import secrets; print(secrets.token_urlsafe(32))"`, and set it in `.env`. Set `API_STEWARD_BOOTSTRAP_ADMIN_USERNAME` and a unique `API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD` of at least 12 characters; Compose creates the first administrator only when the database is empty. After the first successful startup, remove the bootstrap password from `.env` (Compose accepts it blank on later starts). Never reuse the demo token for a network-accessible deployment.
 
 1. Run: docker compose up --build
 2. In another terminal, run: python scripts/drive_demo_api.py
@@ -117,7 +117,7 @@ The current release implements the initial observation and deterministic detecti
 - Request/response bodies, credentials, cookies, authorization headers, raw network hosts, SQL text and arbitrary span attributes are not accepted or persisted.
 - The SLO is a 5xx-based availability proxy, not a complete business-transaction availability SLI.
 - Configurable retention runs at startup and periodically. SQLite row deletion is not a backup, legal/compliance retention guarantee, or automatic full-file compaction.
-- Docker Compose runtime verification, load/soak testing and backup/restore testing remain outstanding.
+- Docker Compose smoke verification is exercised in CI; sustained load/soak testing and backup/restore testing remain outstanding.
 
 ## Repository map
 
