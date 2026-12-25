@@ -55,3 +55,13 @@ The service page is an investigation workspace rather than a second overview das
 - Active incidents are scoped to the selected service and link into the existing incident desk.
 - Recent request rows expose only normalized routes and safe metadata; trace inspection reveals redacted child dependency spans.
 - SLO copy explicitly describes 5xx-based availability as a proxy rather than a complete business SLI.
+
+
+## Incident investigation redesign (December 2026)
+The incident desk uses a two-part investigation workspace:
+- A searchable incident stream supports filtering by status and severity; result counts update from the full incident collection.
+- Open, critical-open, resolved and total counts stay visible independently of the active filters.
+- Selecting a row opens an evidence inspector without leaving the incident list.
+- The inspector groups lifecycle timestamps, detector evidence and advisory guidance; resolved records do not request open-incident recommendations or offer a simulation action.
+- The timeline uses only recorded incident timestamps. It does not imply unrecorded state transitions or fabricate intermediate events.
+- Filters are client-side over the authenticated incident response; no new backend endpoint or query contract is introduced.
