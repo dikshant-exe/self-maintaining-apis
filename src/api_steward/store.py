@@ -803,12 +803,12 @@ class Store:
         authenticated: bool,
         max_tracked_clients: int = 10_000,
     ) -> int:
-        """Reserve a login attempt before password hashing, or clear the bucket on success.
+        """Record an untracked failed attempt or clear a client's bucket on success.
 
-        Call with authenticated=False before credential verification. The write is
-        serialized so parallel requests from one client cannot all pass the
-        threshold check before incrementing the bucket. Call again with
-        authenticated=True only after successful verification to clear the bucket.
+        The normal login path reserves tracked attempts through
+        reserve_operator_login_attempt before password hashing. This method
+        handles failed attempts that could not be tracked because the fingerprint
+        table is full, and clears tracked buckets after successful verification.
         """
         if len(client_fingerprint) != 64:
             raise ValueError("client_fingerprint must be a SHA-256 hex digest")
