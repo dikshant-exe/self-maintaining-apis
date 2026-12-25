@@ -6,6 +6,9 @@ const state = {
   incidents: [],
   actions: [],
   selectedIncident: null,
+  incidentQuery: '',
+  incidentStatusFilter: 'all',
+  incidentSeverityFilter: 'all',
   selectedService: null,
   selectedServiceRoutes: null,
   selectedServiceEvents: null,
@@ -464,22 +467,74 @@ function renderServiceDetail(serviceName, routes, events) {
 
 function renderIncidents() {
   const incidents = [...state.incidents].sort((a, b) => new Date(b.last_seen_at) - new Date(a.last_seen_at))
-  if (state.selectedIncident === null && incidents.length) state.selectedIncident = incidents[0].id
-  const selected = incidents.find((incident) => incident.id === state.selectedIncident) || null
-  const detail = selected ? `<div class="incident-detail"><div class="detail-top">${healthPill(selected.status === 'open' ? 'degraded' : 'healthy')} <span class="signal-time">#${selected.id}</span></div><h2>${escapeHtml(selected.title)}</h2><div class="detail-meta">${escapeHtml(selected.service)} · Opened ${dateTime(selected.opened_at)}</div>
-    <div class="detail-stats"><div class="detail-stat"><small>SEVERITY</small><strong>${escapeHtml(selected.severity.toUpperCase())}</strong></div><div class="detail-stat"><small>LAST SIGNAL</small><strong>${relativeTime(selected.last_seen_at)}</strong></div></div>
-    <div class="detail-section"><div class="panel-kicker">DETECTION EVIDENCE</div><pre class="evidence">${escapeHtml(JSON.stringify(selected.details, null, 2))}</pre></div>
-    <div class="detail-section"><div class="panel-kicker">INVESTIGATION GUIDANCE</div><p id="recommendation-copy">${state.recommendation?.incident_id === selected.id ? escapeHtml(state.recommendation.recommendation) : 'Loading evidence-based investigation guidance…'}</p></div>
-    <div class="safety-note"><span>⌑</span><span>Recommendations are advisory. The action center does not execute changes to services or production infrastructure.</span></div>
-    ${selected.status === 'open' ? '<button class="button button-primary" id="dry-run-action">Simulate owner notification</button>' : ''}</div>` : `<div class="empty-state"><span class="empty-icon">✓</span><strong>No incidents recorded</strong><p>Incidents will appear when enough telemetry is received to evaluate a signal.</p></div>`
-  root.innerHTML = `${pageHeading('INCIDENT MANAGEMENT', 'Signal, evidence, next step.', 'A deterministic incident timeline. Every signal links back to measured telemetry.', `<span class="planned-tag">${incidents.filter((incident) => incident.status === 'open').length} open</span>`)}
-    <div class="detail-layout"><section class="panel incident-list-panel"><div class="panel-heading"><div><div class="panel-title">Incident timeline</div><div class="panel-subtitle">Most recently observed first</div></div></div>${incidents.length ? incidents.map((incident) => `<button class="incident-select ${selected?.id === incident.id ? 'selected' : ''}" data-select-incident="${incident.id}"><i class="incident-severity ${severityClass(incident.severity)}"></i><span class="incident-main"><strong>${escapeHtml(incident.title)}</strong><small>${escapeHtml(incident.service)} · ${relativeTime(incident.opened_at)}</small></span><span class="incident-status ${incident.status}">${escapeHtml(incident.status)}</span><span class="chevron">›</span></button>`).join('') : `<div class="empty-state"><span class="empty-icon">✓</span><strong>All clear</strong><p>There are no incident records yet.</p></div>`}</section><aside class="panel">${detail}</aside></div>`
+  const openCount = incidents.filter((incident) => incident.status === 'open').length
+  const criticalCount = incidents.filter((incident) => incident.status === 'open' && incident.severity === 'critical').length
+  const resolvedCount = incidents.length - openCount
+  const query = state.incidentQuery.trim().toLocaleLowerCase()
+  const filtered = incidents.filter((incident) => {
+    const matchesQuery = !query || [incident.title, incident.service, incident.kind, String(incident.id)].some((value) => String(value ?? '').toLocaleLowerCase().includes(query))
+    const matchesStatus = state.incidentStatusFilter === 'all' || incident.status === state.incidentStatusFilter
+    const matchesSeverity = state.incidentSeverityFilter === 'all' || incident.severity === state.incidentSeverityFilter
+    return matchesQuery && matchesStatus && matchesSeverity
+  })
+  if (!filtered.some((incident) => incident.id === state.selectedIncident)) {
+    state.selectedIncident = filtered[0]?.id ?? null
+    state.recommendation = null
+  }
+  const selected = filtered.find((incident) => incident.id === state.selectedIncident) || null
+  const detail = selected
+    ? '<div class="incident-detail"><div class="incident-detail-heading">' + healthPill(selected.status === 'open' ? 'degraded' : 'healthy') +
+      '<span class="signal-time">INCIDENT #' + selected.id + '</span><span class="incident-status ' + escapeHtml(selected.status) + '">' + escapeHtml(selected.status) + '</span></div>' +
+      '<h2>' + escapeHtml(selected.title) + '</h2><div class="detail-meta"><span>' + escapeHtml(selected.service) + '</span><span>·</span><span>' + escapeHtml(selected.kind.replaceAll('_', ' ')) + '</span></div>' +
+      '<div class="incident-facts"><div><small>SEVERITY</small><strong class="severity-text ' + severityClass(selected.severity) + '">' + escapeHtml(selected.severity.toUpperCase()) + '</strong></div>' +
+      '<div><small>OPENED</small><strong>' + dateTime(selected.opened_at) + '</strong></div><div><small>LAST SIGNAL</small><strong>' + relativeTime(selected.last_seen_at) + '</strong></div>' +
+      '<div><small>RESOLVED</small><strong>' + (selected.resolved_at ? dateTime(selected.resolved_at) : '—') + '</strong></div></div>' +
+      '<div class="incident-timeline"><div class="incident-timeline-item"><i class="timeline-marker ' + severityClass(selected.severity) + '"></i><div><strong>Signal first detected</strong><small>' + dateTime(selected.opened_at) + '</small></div></div>' +
+      '<div class="incident-timeline-item"><i class="timeline-marker ' + (selected.status === 'open' ? 'active' : 'resolved') + '"></i><div><strong>' + (selected.status === 'open' ? 'Most recent signal' : 'Incident resolved') + '</strong><small>' + dateTime(selected.status === 'open' ? selected.last_seen_at : (selected.resolved_at || selected.last_seen_at)) + '</small></div></div></div>' +
+      '<div class="detail-section"><div class="panel-kicker">DETECTION EVIDENCE</div><p class="incident-section-copy">Structured evidence recorded by the detector.</p><pre class="evidence">' + escapeHtml(JSON.stringify(selected.details, null, 2)) + '</pre></div>' +
+      '<div class="detail-section"><div class="panel-kicker">INVESTIGATION GUIDANCE</div><p id="recommendation-copy">' +
+      (state.recommendation?.incident_id === selected.id ? escapeHtml(state.recommendation.recommendation) : (selected.status === 'open' ? 'Loading evidence-based investigation guidance…' : 'This incident is resolved. Review the recorded evidence above for its detection context.')) +
+      '</p></div><div class="safety-note"><span>⌑</span><span>Recommendations are advisory. The action center does not execute changes to services or production infrastructure.</span></div>' +
+      (selected.status === 'open' ? '<button class="button button-primary" id="dry-run-action">Simulate owner notification</button>' : '') + '</div>'
+    : '<div class="incident-detail-empty"><span class="empty-icon">' + (filtered.length ? '↖' : '✓') + '</span><strong>' +
+      (filtered.length ? 'Select an incident' : (incidents.length ? 'No matching incidents' : 'No incidents recorded')) + '</strong><p>' +
+      (filtered.length ? 'Choose a signal from the list to inspect its evidence and current status.' : (incidents.length ? 'Try another search term or clear one of the filters.' : 'Incidents appear when enough telemetry is received to evaluate a signal.')) +
+      '</p>' + (incidents.length && !filtered.length ? '<button class="button button-quiet" id="clear-incident-filters">Clear filters</button>' : '') + '</div>'
+  const statusOptions = '<option value="all"' + (state.incidentStatusFilter === 'all' ? ' selected' : '') + '>All statuses</option><option value="open"' + (state.incidentStatusFilter === 'open' ? ' selected' : '') + '>Open</option><option value="resolved"' + (state.incidentStatusFilter === 'resolved' ? ' selected' : '') + '>Resolved</option>'
+  const severityOptions = '<option value="all"' + (state.incidentSeverityFilter === 'all' ? ' selected' : '') + '>All severities</option><option value="critical"' + (state.incidentSeverityFilter === 'critical' ? ' selected' : '') + '>Critical</option><option value="warning"' + (state.incidentSeverityFilter === 'warning' ? ' selected' : '') + '>Warning</option>'
+  const rows = filtered.map((incident) => '<button class="incident-select ' + (selected?.id === incident.id ? 'selected' : '') + '" data-select-incident="' + incident.id + '" aria-pressed="' + (selected?.id === incident.id ? 'true' : 'false') + '">' +
+    '<i class="incident-severity ' + severityClass(incident.severity) + '"></i><span class="incident-main"><strong>' + escapeHtml(incident.title) + '</strong><small>' + escapeHtml(incident.service) + ' · ' + escapeHtml(incident.kind.replaceAll('_', ' ')) + '</small>' +
+    '<small class="incident-row-time">Opened ' + relativeTime(incident.opened_at) + ' · Seen ' + relativeTime(incident.last_seen_at) + '</small></span><span class="incident-row-state"><span class="incident-status ' + escapeHtml(incident.status) + '">' +
+    escapeHtml(incident.status) + '</span><small class="severity-text ' + severityClass(incident.severity) + '">' + escapeHtml(incident.severity) + '</small></span></button>').join('')
+  root.innerHTML = pageHeading('INCIDENT MANAGEMENT', 'Investigate the signal.', 'Filter the incident stream, inspect detector evidence and understand what changed.', '<span class="planned-tag">' + openCount + ' open</span>') +
+    '<div class="incident-summary-strip"><div><span>OPEN INCIDENTS</span><strong>' + number(openCount) + '</strong></div><div><span>CRITICAL OPEN</span><strong class="' + (criticalCount ? 'value-warning' : '') + '">' + number(criticalCount) + '</strong></div>' +
+    '<div><span>RESOLVED</span><strong>' + number(resolvedCount) + '</strong></div><div><span>ALL RECORDS</span><strong>' + number(incidents.length) + '</strong></div></div>' +
+    '<section class="panel incident-workspace"><div class="incident-toolbar"><label class="incident-search"><span aria-hidden="true">⌕</span><input id="incident-search" type="search" placeholder="Search incidents, services or IDs…" value="' + escapeHtml(state.incidentQuery) + '" aria-label="Search incidents"></label>' +
+    '<label class="incident-filter"><span>STATUS</span><select id="incident-status-filter" aria-label="Filter by status">' + statusOptions + '</select></label><label class="incident-filter"><span>SEVERITY</span><select id="incident-severity-filter" aria-label="Filter by severity">' + severityOptions + '</select></label>' +
+    '<span class="incident-result-count">' + number(filtered.length) + ' of ' + number(incidents.length) + '</span></div><div class="incident-workspace-grid"><section class="incident-stream" aria-label="Incident results"><div class="incident-stream-heading"><strong>Incident stream</strong><span>Latest signal first</span></div>' +
+    (rows || '<div class="incident-list-empty">No incidents match the current filters.</div>') + '</section><aside class="incident-inspector" aria-label="Selected incident details">' + detail + '</aside></div></section>'
   root.querySelectorAll('[data-select-incident]').forEach((button) => button.addEventListener('click', () => {
     state.selectedIncident = Number(button.dataset.selectIncident)
     state.recommendation = null
     renderIncidents()
   }))
-  if (selected && state.recommendation?.incident_id !== selected.id) void loadRecommendation(selected.id)
+  $('#incident-search')?.addEventListener('input', (event) => {
+    state.incidentQuery = event.currentTarget.value
+    const cursor = event.currentTarget.selectionStart
+    renderIncidents()
+    const next = $('#incident-search')
+    next?.focus()
+    next?.setSelectionRange(cursor, cursor)
+  })
+  $('#incident-status-filter')?.addEventListener('change', (event) => { state.incidentStatusFilter = event.currentTarget.value; renderIncidents() })
+  $('#incident-severity-filter')?.addEventListener('change', (event) => { state.incidentSeverityFilter = event.currentTarget.value; renderIncidents() })
+  $('#clear-incident-filters')?.addEventListener('click', () => {
+    state.incidentQuery = ''
+    state.incidentStatusFilter = 'all'
+    state.incidentSeverityFilter = 'all'
+    renderIncidents()
+  })
+  if (selected && selected.status === 'open' && state.recommendation?.incident_id !== selected.id) void loadRecommendation(selected.id)
   $('#dry-run-action')?.addEventListener('click', () => void runDryRun(selected.id))
   bindShared()
 }
