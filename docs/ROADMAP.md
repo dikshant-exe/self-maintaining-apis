@@ -84,7 +84,9 @@ Exit: AI improves investigation speed without changing authorization decisions.
 - [ ] Tenant isolation if hosted/multi-tenant use is validated.
 - [ ] Secrets handling and rotation guidance.
 - [ ] Threat-model review and security testing.
-- [ ] Load, soak, backup/restore and upgrade tests.
+- [x] SQLite online backup helper with WAL-aware backup, integrity verification, atomic publication and no-overwrite default.
+- [x] Upgrade regression tests from every supported starting schema version v1-v6 to schema v7.
+- [ ] Operational restore drills, scheduled backup/retention policy and sustained load/soak tests.
 - [ ] SBOM, dependency scanning and release workflow.
 - [ ] Documentation, demo environment and reproducible benchmarks.
 Exit: documented, testable self-hosted release candidate with no unsafe default action path.
