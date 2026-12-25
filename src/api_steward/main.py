@@ -344,12 +344,13 @@ def operator_login(
 ) -> dict[str, Any]:
     """Exchange account credentials (or the temporary shared secret) for a browser session."""
     user_id: int | None = None
+    account_user = None
+    account_password_hash: str | None = None
     if payload.username is not None and payload.password is not None:
-        user = store.get_operator_user(payload.username)
-        password_hash = user["password_hash"] if user is not None else DUMMY_OPERATOR_PASSWORD_HASH
-        password_valid = verify_password(payload.password, password_hash)
-        credential_valid = bool(user is not None and bool(user["is_active"]) and password_valid)
-        user_id = int(user["id"]) if credential_valid and user is not None else None
+        account_user = store.get_operator_user(payload.username)
+        account_password_hash = (
+            account_user["password_hash"] if account_user is not None else DUMMY_OPERATOR_PASSWORD_HASH
+        )
         session_fingerprint = ACCOUNT_SESSION_FINGERPRINT
         rate_limit_key = (
             settings.operator_access_token
@@ -360,10 +361,6 @@ def operator_login(
         expected = settings.operator_access_token
         if not expected:
             raise HTTPException(status_code=503, detail="Legacy operator login is not configured")
-        credential_valid = bool(
-            payload.access_token is not None
-            and hmac.compare_digest(payload.access_token, expected)
-        )
         session_fingerprint = hashlib.sha256(expected.encode("ascii")).hexdigest()
         rate_limit_key = expected
 
@@ -373,12 +370,15 @@ def operator_login(
         client_address.encode("utf-8", errors="replace"),
         hashlib.sha256,
     ).hexdigest()
+
+    # Reserve/check the caller's attempt before running PBKDF2. Locked-out
+    # clients are rejected without paying the password-hash CPU cost.
     retry_after = store.consume_operator_login_attempt(
         client_fingerprint,
         int(time.time()),
         settings.operator_login_max_failures,
         settings.operator_login_window_seconds,
-        authenticated=credential_valid,
+        authenticated=False,
     )
     if retry_after:
         raise HTTPException(
@@ -386,8 +386,30 @@ def operator_login(
             detail="Too many failed operator logins; retry after the cooldown",
             headers={"Retry-After": str(retry_after)},
         )
+
+    if account_password_hash is not None and payload.password is not None:
+        password_valid = verify_password(payload.password, account_password_hash)
+        credential_valid = bool(
+            account_user is not None and bool(account_user["is_active"]) and password_valid
+        )
+        user_id = int(account_user["id"]) if credential_valid and account_user is not None else None
+    else:
+        credential_valid = bool(
+            payload.access_token is not None
+            and hmac.compare_digest(payload.access_token, settings.operator_access_token)
+        )
+
     if not credential_valid:
         raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    # A successful login clears any earlier failures for this client.
+    store.consume_operator_login_attempt(
+        client_fingerprint,
+        int(time.time()),
+        settings.operator_login_max_failures,
+        settings.operator_login_window_seconds,
+        authenticated=True,
+    )
 
     now = datetime.now(timezone.utc)
     session_token = secrets.token_urlsafe(32)
