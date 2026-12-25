@@ -88,6 +88,7 @@ Exit: AI improves investigation speed without changing authorization decisions.
 - [x] SQLite online backup helper with WAL-aware backup, integrity verification, atomic publication and no-overwrite default.
 - [x] Upgrade regression tests from every supported starting schema version v1-v6 to schema v7.
 - [x] Restore-to-new-path command and round-trip integrity/safety tests.
+- [x] Compose CI backs up the live SQLite database, restores to a separate path and verifies schema, integrity and retained telemetry.
 - [x] Bounded concurrent API regression probe (120 requests, up to 8 workers) in Compose CI; reports p50/p95/p99 and throughput.
 - [ ] Persistent Collector queue storage and saturation/soak testing.
 - [ ] Production-like stop/swap/rollback drill, scheduled backup/retention policy and sustained load/soak tests.
