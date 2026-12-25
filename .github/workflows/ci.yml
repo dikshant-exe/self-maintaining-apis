@@ -53,10 +53,10 @@ jobs:
         run: docker compose up --build --detach --wait --wait-timeout 180
       - name: Drive real instrumented HTTP traffic
         run: python scripts/drive_demo_api.py --count 15
-      - name: Run bounded concurrent API load probe
-        run: python scripts/load_demo_api.py --requests 120 --concurrency 8
       - name: Verify ingested telemetry through the authenticated API
         run: python scripts/verify_compose_stack.py
+      - name: Run bounded concurrent API load probe
+        run: python scripts/load_demo_api.py --requests 120 --concurrency 8
       - name: Collect service logs on failure
         if: failure()
         run: docker compose logs --no-color
