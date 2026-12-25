@@ -1515,3 +1515,24 @@ def test_dry_run_retry_returns_original_record_after_incident_is_resolved(client
     assert retry.status_code == 202
     assert retry.json()["duplicate"] is True
     assert retry.json()["action_id"] == first.json()["action_id"]
+
+
+def test_security_headers_and_api_cache_policy(client, monkeypatch):
+    from dataclasses import replace
+
+    from api_steward.main import settings
+
+    response = client.get("/v1/config")
+    assert response.status_code == 200
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
+    assert response.headers["cache-control"] == "no-store"
+
+    monkeypatch.setattr(
+        "api_steward.main.settings",
+        replace(settings, operator_cookie_secure=True),
+    )
+    secure_response = client.get("/health")
+    assert secure_response.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
