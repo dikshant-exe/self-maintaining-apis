@@ -35,7 +35,7 @@ Status: first trace-ingestion vertical slice implemented.
 - [x] Correlate SERVER request spans with CLIENT dependency spans using trace and parent-span identity.
 - [x] Add dependency redaction, route-cardinality caps and atomic per-service ingestion quotas.
 - [ ] Add explicit telemetry sampling controls.
-- [x] Configure bounded in-memory Collector exporter queues and retry/backoff; exercise delivery after a brief receiver outage in Compose CI.
+- [x] Configure bounded Collector exporter queues with a persistent file-backed Compose queue and retry/backoff; exercise delivery after a brief receiver outage and Collector restart in Compose CI.
 - [x] Build and run the three-service Compose stack in CI; send real instrumented requests through the Collector and verify persisted request/5xx events through authenticated API reads.
 Exit: a developer can instrument a local FastAPI app with minimal application changes.
 
