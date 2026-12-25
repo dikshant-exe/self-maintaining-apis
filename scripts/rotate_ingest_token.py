@@ -5,7 +5,7 @@ The updated dotenv file is written atomically with owner-only permissions.
 The new token is printed once so it can be installed in the corresponding
 OpenTelemetry Collector secret/configuration before the service is restarted.
 """
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import argparse
 import json
