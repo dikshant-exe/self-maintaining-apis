@@ -777,6 +777,8 @@ class Store:
             elapsed = max(0, now_epoch - int(row["window_started_at"]))
             retry_after = max(1, window_seconds - elapsed)
             failure_count = int(row["failure_count"])
+            if failure_count >= max_failures:
+                return retry_after, True
             if failure_count >= max_failures - 1:
                 db.execute(
                     """UPDATE operator_login_attempts
@@ -853,8 +855,11 @@ class Store:
                 )
                 return 0
 
-            # Keep the existing policy: after max_failures - 1 failed attempts,
-            # the next request is rejected before expensive password verification.
+            # Keep the existing policy: the request reaching the threshold is
+            # rejected before expensive password verification; later blocked
+            # requests do not keep increasing the stored failure count.
+            if failure_count >= max_failures:
+                return retry_after
             if failure_count >= max_failures - 1:
                 db.execute(
                     """UPDATE operator_login_attempts
