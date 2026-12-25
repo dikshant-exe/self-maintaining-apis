@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-import sqlite3
+import pytest
 
 from scripts.backup_sqlite import prune_backups
 
@@ -38,10 +38,6 @@ def test_prune_removes_only_expired_matching_regular_snapshots(tmp_path: Path):
 
 
 def test_prune_requires_existing_directory_and_positive_retention(tmp_path: Path):
-    import pytest
-
-    from scripts.backup_sqlite import prune_backups
-
     with pytest.raises(ValueError, match="at least 1"):
         prune_backups(tmp_path, "api-steward", 0, now=datetime.now(UTC))
     with pytest.raises(ValueError, match="already exist"):
