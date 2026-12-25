@@ -86,7 +86,8 @@ Exit: AI improves investigation speed without changing authorization decisions.
 - [ ] Threat-model review and security testing.
 - [x] SQLite online backup helper with WAL-aware backup, integrity verification, atomic publication and no-overwrite default.
 - [x] Upgrade regression tests from every supported starting schema version v1-v6 to schema v7.
-- [ ] Operational restore drills, scheduled backup/retention policy and sustained load/soak tests.
+- [x] Restore-to-new-path command and round-trip integrity/safety tests.
+- [ ] Production-like stop/swap/rollback drill, scheduled backup/retention policy and sustained load/soak tests.
 - [ ] SBOM, dependency scanning and release workflow.
 - [ ] Documentation, demo environment and reproducible benchmarks.
 Exit: documented, testable self-hosted release candidate with no unsafe default action path.
