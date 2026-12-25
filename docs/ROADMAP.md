@@ -34,7 +34,8 @@ Status: first trace-ingestion vertical slice implemented.
 - [x] Deterministic OTLP synthetic span sender.
 - [x] Correlate SERVER request spans with CLIENT dependency spans using trace and parent-span identity.
 - [x] Add dependency redaction, route-cardinality caps and atomic per-service ingestion quotas.
-- [ ] Add explicit sampling controls and validate Compose runtime on a Docker-capable host.
+- [ ] Add explicit telemetry sampling controls.
+- [x] Build and run the three-service Compose stack in CI; send real instrumented requests through the Collector and verify persisted request/5xx events through authenticated API reads.
 Exit: a developer can instrument a local FastAPI app with minimal application changes.
 
 ## M3 — Developer experience and operator UI
