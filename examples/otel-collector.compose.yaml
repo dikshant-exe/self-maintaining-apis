@@ -37,9 +37,8 @@ extensions:
   health_check:
     endpoint: 0.0.0.0:13133
   file_storage/persistent:
-    directory: /tmp/otelcol-storage
+    directory: /var/lib/otelcol/storage
     timeout: 1s
-    create_directory: true
 
 service:
   extensions: [health_check, file_storage/persistent]
