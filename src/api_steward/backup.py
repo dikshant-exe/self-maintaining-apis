@@ -77,7 +77,6 @@ def backup_database(
         Path(f"{temporary}-shm").unlink(missing_ok=True)
 
 
-
 def restore_database(
     backup_path: str | Path,
     destination_path: str | Path,
@@ -146,6 +145,7 @@ def restore_database(
         Path(f"{temporary}-wal").unlink(missing_ok=True)
         Path(f"{temporary}-shm").unlink(missing_ok=True)
 
+
 def main() -> int:
     import argparse
 
@@ -156,6 +156,11 @@ def main() -> int:
         "--overwrite",
         action="store_true",
         help="Replace an existing regular backup file",
+    )
+    parser.add_argument(
+        "--restore",
+        action="store_true",
+        help="Restore a backup to a new database path",
     )
     arguments = parser.parse_args()
     try:
