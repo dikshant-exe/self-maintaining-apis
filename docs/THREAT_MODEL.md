@@ -78,3 +78,10 @@ The login-throttle table has a 10,000-fingerprint ceiling. At capacity, new unkn
 - The last active administrator cannot be demoted or disabled through the account API. Password resets and deactivation revoke active sessions; role changes are checked on each request.
 - The optional legacy shared-token login remains an administrator-compatible migration path. Remove the legacy token after creating individual accounts; it should not be used as the long-term identity model.
 - Tenant isolation, MFA, account recovery, user-attributed immutable audit records and independent security review remain release-hardening requirements.
+
+
+## Service-token rotation procedure
+- For deployments using a local dotenv file, `scripts/rotate_ingest_token.py <service.name> --env-file .env` creates a fresh 256-bit URL-safe token, updates only that service entry in `API_STEWARD_SERVICE_INGEST_TOKENS`, preserves other service credentials, writes atomically and restricts the file to owner-only permissions.
+- The helper prints the new token once for installation in the matching Collector secret. It does not call the running API, update a remote secret manager, or restart processes.
+- Coordinate Collector secret/config and API environment updates, then restart both processes. The currently running API continues accepting the old token until it reloads the updated map; after restart, the new token is required.
+- Never commit dotenv files or put generated credentials in CI output, tickets or source control. Compose demo rotation uses `API_STEWARD_DEMO_INGEST_TOKEN`, not the generic service-token map helper.
