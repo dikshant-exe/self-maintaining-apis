@@ -71,6 +71,16 @@ services:
       OTEL_BSP_SCHEDULE_DELAY: 1000
     ports:
       - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     depends_on:
       otel-collector:
         condition: service_healthy
