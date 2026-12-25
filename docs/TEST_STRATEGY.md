@@ -148,3 +148,7 @@ This verifies the local three-container telemetry path and authenticated read su
 
 ## Bounded concurrent API load probe
 The Compose CI stack runs `scripts/load_demo_api.py` with 120 concurrent requests at a maximum of eight workers. It reports p50/p95/p99 latency, throughput, HTTP status classes and transport errors. The probe fails on transport errors or unexpected non-2xx responses. It is a short regression probe on the demo API, not a capacity claim, soak test or production benchmark.
+
+
+## Service-token rotation helper
+Tests cover replacing one service token while preserving other services, adding a missing service entry, malformed/duplicate mappings, duplicate dotenv keys, unsafe service names, symlink refusal and owner-only output permissions. The helper is a local dotenv editor only; remote secret-manager updates and coordinated process restarts remain operator responsibilities.
