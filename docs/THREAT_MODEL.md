@@ -35,7 +35,8 @@
 - Account and legacy operator login failures are counted in SQLite by a keyed client-address fingerprint; raw IP addresses are not persisted. The default is eight failures per 15-minute window with HTTP 429 / Retry-After.
 - Retain reverse-proxy rate limiting for shared deployments; a per-client app-level limit is not a defense against distributed credential guessing.
 - Viewer/operator/admin permissions and admin account management are implemented. Tenant isolation and tamper-evident/immutable audit retention remain future requirements; dry-run records currently capture the requesting account ID and policy evidence.
-- TLS for network transport.
+- TLS for network transport; HSTS is emitted when HTTPS is used or `API_STEWARD_COOKIE_SECURE=true` is configured for a TLS-terminating reverse proxy.
+- Browser responses include `nosniff`, frame-denial, restrictive referrer and permissions policies; authenticated API and metrics responses are marked `Cache-Control: no-store`.
 - No secrets in logs or event schemas.
 - Explicit CORS policy for browser UI.
 - Dependency updates and secret scanning in CI.
