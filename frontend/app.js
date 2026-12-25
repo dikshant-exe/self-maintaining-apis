@@ -388,50 +388,78 @@ function requestDependencyRows(dependencies) {
 }
 
 function renderServiceDetail(serviceName, routes, events) {
-  const service = (state.overview?.services || []).find((item) => item.service === serviceName)
-  const slo = service?.slo
-  const selected = state.selectedRequestEvidence?.event?.service === serviceName
-    ? state.selectedRequestEvidence
-    : null
+  const service = (state.overview?.services || []).find((item) => item.service === serviceName);
+  const slo = service?.slo;
+  const selected = state.selectedRequestEvidence?.event?.service === serviceName ? state.selectedRequestEvidence : null;
+  const serviceIncidents = state.incidents.filter((incident) => incident.service === serviceName && incident.status !== 'resolved');
   const eventRows = events === null
     ? '<tr><td colspan="6" class="muted">Loading recent request evidence…</td></tr>'
     : events?.length
-      ? events.map((event) => `<tr>
+      ? events.map((event) => `<tr class="${event.is_error || event.status_code >= 500 ? 'request-error-row' : ''}">
           <td class="muted">${relativeTime(event.observed_at)}</td>
           <td><span class="route-method">${escapeHtml(event.method)}</span></td>
           <td><code>${escapeHtml(event.route)}</code></td>
-          <td class="mono">${event.status_code}</td>
+          <td><span class="http-status ${event.status_code >= 500 ? 'is-error' : event.status_code >= 400 ? 'is-warning' : ''}">${event.status_code}</span></td>
           <td class="mono">${latency(event.latency_ms)}</td>
-          <td><button class="text-action" data-open-request="${escapeHtml(event.event_id)}">Inspect calls ↗</button></td>
+          <td><button class="text-action" data-open-request="${escapeHtml(event.event_id)}">Inspect trace →</button></td>
         </tr>`).join('')
-      : '<tr><td colspan="6" class="muted">No recent request events in this service.</td></tr>'
+      : '<tr><td colspan="6" class="muted">No recent request events in this service.</td></tr>';
+  const routeRows = routes === null
+    ? '<tr><td colspan="6" class="muted">Loading route evidence…</td></tr>'
+    : routes.length
+      ? routes.map((route) => `<tr>
+          <td><span class="route-method">${escapeHtml(route.method)}</span></td>
+          <td><code>${escapeHtml(route.route)}</code></td>
+          <td class="mono">${number(route.request_count)}</td>
+          <td class="mono ${route.error_rate_5xx > .02 ? 'value-warning' : ''}">${percent(route.error_rate_5xx)}</td>
+          <td class="mono">${latency(route.average_latency_ms)}</td>
+          <td class="muted">${relativeTime(route.latest_event_at)}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="6" class="muted">No route samples in this time range.</td></tr>';
   const evidencePanel = selected
-    ? `<section class="panel"><div class="panel-heading"><div><div class="panel-title">Dependency calls for this request</div><div class="panel-subtitle">${escapeHtml(selected.event.method)} ${escapeHtml(selected.event.route)} · HTTP ${selected.event.status_code} · ${relativeTime(selected.event.observed_at)}</div></div><button class="text-action" id="clear-request-evidence">Clear</button></div><div class="table-wrap"><table class="route-table"><thead><tr><th>DEPENDENCY</th><th>OPERATION</th><th>STATUS</th><th>RESULT</th><th>LATENCY</th></tr></thead><tbody>${requestDependencyRows(selected.dependencies || [])}</tbody></table></div><div class="panel-footer"><span>${(selected.dependencies || []).length} child calls linked by trace ID and parent span ID.</span><span class="muted">Redacted evidence only</span></div></section>`
-    : `<section class="panel"><div class="panel-heading"><div><div class="panel-title">Dependency call drill-down</div><div class="panel-subtitle">Choose a traced request to inspect its child CLIENT spans.</div></div></div><div class="empty-state"><strong>Request-level evidence</strong><p>Each traced request can show its linked downstream calls without exposing raw URLs, host addresses, SQL text or headers.</p></div></section>`
-  root.innerHTML = `<div class="service-detail-header"><button class="back-button" id="back-services">← Service inventory</button><span class="muted">/</span><span class="mono">${escapeHtml(serviceName)}</span></div>
-    ${pageHeading('SERVICE PROFILE', escapeHtml(serviceName), 'Request activity, normalized route inventory and observed SLO status.', `<button class="button button-secondary" data-nav="incidents">View incidents</button>`)}
-    <div class="slo-summary"><div><small>AVAILABILITY TARGET</small><strong>${percent(slo?.availability_target)}</strong></div><div><small>OBSERVED AVAILABILITY</small><strong>${percent(slo?.observed_availability)}</strong></div><div><small>ERROR BUDGET LEFT</small><strong>${slo?.error_budget_remaining_percent == null ? '—' : `${slo.error_budget_remaining_percent.toFixed(1)}%`}</strong></div><div><small>BURN RATE</small><strong>${slo?.burn_rate == null ? '—' : `${slo.burn_rate.toFixed(2)}×`}</strong></div></div>
-    <section class="panel"><div class="panel-heading"><div><div class="panel-title">Observed routes</div><div class="panel-subtitle">Top 100 route/method pairs over ${state.windowHours}h · p95 is evaluated at service level</div></div><span class="planned-tag">${routes ? routes.length : '…'} routes</span></div><div class="table-wrap"><table class="route-table"><thead><tr><th>METHOD</th><th>ROUTE TEMPLATE</th><th>REQUESTS</th><th>5XX RATE</th><th>AVG LATENCY</th><th>LAST SEEN</th></tr></thead><tbody>${routes === null ? '<tr><td colspan="6">Loading route evidence…</td></tr>' : routes.length ? routes.map((route) => `<tr><td><span class="route-method">${escapeHtml(route.method)}</span></td><td><code>${escapeHtml(route.route)}</code></td><td class="mono">${number(route.request_count)}</td><td class="mono">${percent(route.error_rate_5xx)}</td><td class="mono">${latency(route.average_latency_ms)}</td><td class="muted">${relativeTime(route.latest_event_at)}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">No route samples in this time range.</td></tr>'}</tbody></table></div></section>
-    <section class="panel"><div class="panel-heading"><div><div class="panel-title">Recent requests</div><div class="panel-subtitle">Latest 20 stored events · inspect a traced request to see its downstream calls</div></div><span class="planned-tag">${events?.length ?? '…'} requests</span></div><div class="table-wrap"><table class="route-table"><thead><tr><th>WHEN</th><th>METHOD</th><th>ROUTE</th><th>STATUS</th><th>LATENCY</th><th>TRACE</th></tr></thead><tbody>${eventRows}</tbody></table></div></section>
+    ? `<section class="panel service-evidence-panel"><div class="panel-heading"><div><div class="panel-title">Trace inspection</div><div class="panel-subtitle">${escapeHtml(selected.event.method)} ${escapeHtml(selected.event.route)} · HTTP ${selected.event.status_code} · ${relativeTime(selected.event.observed_at)}</div></div><button class="text-action" id="clear-request-evidence">Close trace</button></div><div class="table-wrap"><table class="route-table"><thead><tr><th>DEPENDENCY</th><th>OPERATION</th><th>STATUS</th><th>RESULT</th><th>LATENCY</th></tr></thead><tbody>${requestDependencyRows(selected.dependencies || [])}</tbody></table></div><div class="panel-footer"><span>${(selected.dependencies || []).length} child calls correlated by trace and parent span.</span><span class="muted">Redacted evidence only</span></div></section>`
+    : '';
+  const availability = slo?.observed_availability;
+  const budget = slo?.error_budget_remaining_percent;
+  root.innerHTML = `<div class="service-detail-header"><button class="back-button" id="back-services">← Services</button><span class="muted">/</span><span class="mono">${escapeHtml(serviceName)}</span><span class="service-header-spacer"></span>${service ? healthPill(service.health) : ''}<span class="service-last-seen">Last signal ${relativeTime(service?.latest_event_at)}</span></div>
+    ${pageHeading('SERVICE', escapeHtml(serviceName), 'Observed traffic, route performance and trace-level dependency evidence.', `<button class="button button-secondary" data-nav="incidents">Incident desk · ${serviceIncidents.length}</button>`)}
+    <section class="service-kpis" aria-label="Service reliability indicators">
+      <div><span>Requests</span><strong>${service ? number(service.request_count) : '—'}</strong><small>Selected overview window</small></div>
+      <div><span>5xx rate</span><strong class="${service?.error_rate_5xx > .02 ? 'value-warning' : ''}">${percent(service?.error_rate_5xx ?? null)}</strong><small>Server errors observed</small></div>
+      <div><span>P95 latency</span><strong>${latency(service?.p95_latency_ms)}</strong><small>Service-level percentile</small></div>
+      <div><span>Availability</span><strong>${percent(availability)}</strong><small>${slo?.window_days ?? 30}-day rolling estimate</small></div>
+      <div><span>Error budget</span><strong>${budget == null ? '—' : `${budget.toFixed(1)}%`}</strong><small>Remaining in SLO window</small></div>
+      <div><span>Burn rate</span><strong>${slo?.burn_rate == null ? '—' : `${slo.burn_rate.toFixed(2)}×`}</strong><small>Against target budget</small></div>
+    </section>
+    <div class="service-detail-grid">
+      <section class="panel service-routes-panel"><div class="panel-heading"><div><div class="panel-title">Route performance</div><div class="panel-subtitle">Normalized route and method aggregates · ${state.windowHours}h</div></div><span class="planned-tag">${routes ? routes.length : '…'} routes</span></div><div class="table-wrap"><table class="route-table"><thead><tr><th>METHOD</th><th>ROUTE</th><th>REQUESTS</th><th>5XX RATE</th><th>AVG LATENCY</th><th>LAST SEEN</th></tr></thead><tbody>${routeRows}</tbody></table></div></section>
+      <aside class="service-side-column">
+        <section class="panel service-incidents-panel"><div class="panel-heading"><div><div class="panel-title">Active incidents</div><div class="panel-subtitle">Open signals for this service</div></div><span class="planned-tag">${serviceIncidents.length}</span></div>
+          ${serviceIncidents.length ? serviceIncidents.map((incident) => `<button class="service-incident-row" data-service-incident="${incident.id}"><i class="incident-severity ${severityClass(incident.severity)}"></i><span><strong>${escapeHtml(incident.title)}</strong><small>${escapeHtml(incident.severity)} · ${relativeTime(incident.last_seen_at)}</small></span><b>→</b></button>`).join('') : '<div class="service-side-empty">No open incidents for this service.</div>'}
+          <div class="panel-footer"><button class="text-action" data-nav="incidents">Open incident desk →</button></div>
+        </section>
+        <section class="panel service-slo-panel"><div class="panel-heading"><div><div class="panel-title">SLO interpretation</div><div class="panel-subtitle">Configured rolling objective</div></div></div>
+          <div class="service-slo-lines"><div><span>Target</span><strong>${percent(slo?.availability_target)}</strong></div><div><span>Observed</span><strong>${percent(availability)}</strong></div><div><span>Window</span><strong>${slo?.window_days ?? 30} days</strong></div></div>
+          <p>Availability is currently estimated from observed 5xx responses. It is a proxy, not a complete business-level availability indicator.</p>
+        </section>
+      </aside>
+    </div>
+    <section class="panel service-requests-panel"><div class="panel-heading"><div><div class="panel-title">Recent requests</div><div class="panel-subtitle">Latest stored server events · inspect a trace to view linked downstream calls</div></div><span class="planned-tag">${events?.length ?? '…'} events</span></div><div class="table-wrap"><table class="route-table"><thead><tr><th>OBSERVED</th><th>METHOD</th><th>ROUTE</th><th>STATUS</th><th>LATENCY</th><th>TRACE</th></tr></thead><tbody>${eventRows}</tbody></table></div><div class="panel-footer"><span>Only normalized route templates are displayed.</span><span>Request bodies, headers and raw URLs are not shown.</span></div></section>
     ${evidencePanel}
-    <div class="footer-note">SLO figures use the configured ${slo?.window_days ?? 30}-day rolling window. Dependency calls are correlated only when the CLIENT span carries the SERVER span as parentSpanId in the same trace.</div>`
+    <div class="footer-note">Trace correlation requires the CLIENT span to reference the SERVER span as parentSpanId in the same trace. Missing dependency rows mean no matching child spans were ingested.</div>`;
   $('#back-services').addEventListener('click', () => {
-    state.selectedService = null
-    state.selectedServiceRoutes = null
-    state.selectedServiceEvents = null
-    state.selectedRequestEvidence = null
-    state.selectedRequestEvidenceEventId = null
-    renderServices()
-  })
+    state.selectedService = null; state.selectedServiceRoutes = null; state.selectedServiceEvents = null;
+    state.selectedRequestEvidence = null; state.selectedRequestEvidenceEventId = null; renderServices();
+  });
   $('#clear-request-evidence')?.addEventListener('click', () => {
-    state.selectedRequestEvidence = null
-    state.selectedRequestEvidenceEventId = null
-    renderServiceDetail(serviceName, routes, events)
-  })
-  document.querySelectorAll('[data-open-request]').forEach((button) => {
-    button.addEventListener('click', () => void openRequestEvidence(button.dataset.openRequest))
-  })
-  bindShared()
+    state.selectedRequestEvidence = null; state.selectedRequestEvidenceEventId = null;
+    renderServiceDetail(serviceName, routes, events);
+  });
+  document.querySelectorAll('[data-open-request]').forEach((button) => button.addEventListener('click', () => void openRequestEvidence(button.dataset.openRequest)));
+  document.querySelectorAll('[data-service-incident]').forEach((button) => button.addEventListener('click', () => {
+    state.selectedIncident = Number(button.dataset.serviceIncident); state.recommendation = null; navTo('incidents');
+  }));
+  bindShared();
 }
 
 function renderIncidents() {
