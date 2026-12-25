@@ -204,3 +204,42 @@ def test_account_authentication_works_without_legacy_shared_secret(client, monke
     assert session["user"]["id"] == user_id
     assert client.get("/v1/overview").status_code == 200
     assert client.post("/v1/demo/seed").status_code == 202
+
+
+def test_locked_out_client_is_rejected_before_password_hash_verification(client, monkeypatch):
+    from dataclasses import replace
+
+    import api_steward.main as main_module
+
+    monkeypatch.setattr(
+        main_module,
+        "settings",
+        replace(
+            main_module.settings,
+            operator_login_max_failures=2,
+            operator_login_window_seconds=600,
+        ),
+    )
+    original_verify = main_module.verify_password
+    verification_calls = 0
+
+    def counted_verify(password: str, encoded_hash: str) -> bool:
+        nonlocal verification_calls
+        verification_calls += 1
+        return original_verify(password, encoded_hash)
+
+    monkeypatch.setattr(main_module, "verify_password", counted_verify)
+    client.cookies.clear()
+
+    first = client.post(
+        "/v1/auth/login",
+        json={"username": "missing.account", "password": "not-the-correct-password"},
+    )
+    blocked = client.post(
+        "/v1/auth/login",
+        json={"username": "missing.account", "password": "not-the-correct-password"},
+    )
+
+    assert first.status_code == 401
+    assert blocked.status_code == 429
+    assert verification_calls == 1
