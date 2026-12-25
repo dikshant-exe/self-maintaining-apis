@@ -143,4 +143,4 @@ This verifies the local three-container telemetry path and authenticated read su
 - Existing destinations are refused by default; explicit overwrite is separately tested.
 - Backup tests cover invalid/missing sources, same-path rejection, WAL consistency and owner-only file permissions on POSIX systems.
 - Upgrade tests exercise each supported starting schema version v1 through v6 to current schema v7 and assert preservation of representative event, incident and dry-run records.
-- Operational restore drills, scheduled backup automation, backup retention policy and sustained load/soak testing remain release gaps.
+- Restore-to-new-path round-trip tests verify source and restored integrity and preserve records; existing destination and corrupt backup cases are rejected. A production-like stop/swap/rollback drill, scheduled backup automation, backup retention policy and sustained load/soak testing remain release gaps.
