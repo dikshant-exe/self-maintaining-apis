@@ -144,3 +144,10 @@ The current release implements the initial observation and deterministic detecti
 - docs/TEST_STRATEGY.md
 
 No license has been selected. Decide before representing the repository as an open-source release.
+
+
+### Connecting another service
+
+The dashboard's Configuration page shows non-secret ingestion status and copyable setup snippets. For each service, generate a distinct random token (for example, `python -c "import secrets; print(secrets.token_urlsafe(32))"`) and add it to `API_STEWARD_SERVICE_INGEST_TOKENS` as a JSON object mapping the exact `service.name` to its token. Restart API Steward after changing the environment. Configure an OpenTelemetry Collector exporter to send OTLP/HTTP JSON to `/v1/otlp` with `Authorization: Bearer <service-token>`. Do not commit tokens or expose the Collector receiver publicly without authentication and TLS.
+
+The OTLP receiver accepts JSON encoding, not binary protobuf. SERVER spans with supported HTTP status metadata become request events; CLIENT spans are stored separately as redacted dependency evidence. The dashboard reports only the configured credential count, never token values.
