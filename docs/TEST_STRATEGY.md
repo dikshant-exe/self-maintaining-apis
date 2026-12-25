@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: token rotation tooling, sustained large-volume/soak tests, Collector retry/backpressure validation, a production-like restore stop/swap/rollback drill, scheduled backup/retention, and any live action adapter. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
+Still missing: sustained large-volume/soak tests, a production-like restore stop/swap/rollback drill, scheduled backup/retention, persistent Collector queue storage, and any live action adapter. A local dotenv token rotation helper and bounded in-memory Collector retry queue are implemented. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
 
 
 ## v0.3 ingestion security regressions
@@ -152,3 +152,7 @@ The Compose CI stack runs `scripts/load_demo_api.py` with 120 concurrent request
 
 ## Service-token rotation helper
 Tests cover replacing one service token while preserving other services, adding a missing service entry, malformed/duplicate mappings, duplicate dotenv keys, unsafe service names, symlink refusal and owner-only output permissions. The helper is a local dotenv editor only; remote secret-manager updates and coordinated process restarts remain operator responsibilities.
+
+
+## Collector retry and short-outage regression
+Both sample Collector exporters use a bounded 500-batch in-memory sending queue with two consumers and retry transient failures using exponential backoff for up to five minutes. The Compose CI pauses API Steward while the demo API continues generating instrumented requests, resumes the receiver, and asserts that at least five new request events arrive through the authenticated API. This tests recovery from a brief receiver interruption; it does not prove survival across Collector restarts, queue saturation, or an outage longer than the configured retry window. Persistent queue storage and saturation/soak testing remain open.
