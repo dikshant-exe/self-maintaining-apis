@@ -156,4 +156,4 @@ The OTLP receiver accepts JSON encoding, not binary protobuf. SERVER spans with 
 
 ## SQLite backups
 
-Use `python -m api_steward.backup <database-path> <backup-path>` to create an integrity-checked online backup, including committed WAL data. The destination directory must exist and existing files are not overwritten unless `--overwrite` is supplied. See [SQLite backup operations](docs/SQLITE_BACKUP.md); automated restore and scheduled backup workflows are not implemented.
+Use `python -m api_steward.backup <database-path> <backup-path>` to create an integrity-checked online backup, including committed WAL data. The destination directory must exist and existing files are not overwritten unless `--overwrite` is supplied. Use `python -m api_steward.backup --restore <backup-path> <new-database-path>` to restore and verify a separate database copy without replacing a live database. See [SQLite backup operations](docs/SQLITE_BACKUP.md); scheduled backups and production cutover/rollback drills are not implemented.
