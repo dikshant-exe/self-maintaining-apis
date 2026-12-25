@@ -65,3 +65,12 @@ The incident desk uses a two-part investigation workspace:
 - The inspector groups lifecycle timestamps, detector evidence and advisory guidance; resolved records do not request open-incident recommendations or offer a simulation action.
 - The timeline uses only recorded incident timestamps. It does not imply unrecorded state transitions or fabricate intermediate events.
 - Filters are client-side over the authenticated incident response; no new backend endpoint or query contract is introduced.
+
+
+## Configuration and telemetry onboarding (December 2026)
+The configuration page opens with a practical service-connection workflow rather than a catalogue of integrations:
+- Runtime facts come from the authenticated `/v1/config` response: auth requirement, configured credential count, OTLP body limit and event quota. Secret values are never returned or rendered.
+- The onboarding sequence covers unique service-token generation, environment registration, OTLP/HTTP JSON Collector export and first-signal verification.
+- Snippets use placeholders for secrets and hostnames. Copy controls copy only the visible snippet; no credentials are generated or transmitted by the dashboard.
+- The setup distinguishes SERVER request events from redacted CLIENT dependency evidence and warns that this receiver does not accept binary protobuf.
+- The existing local Compose demo remains a separate end-to-end path, not evidence that an external service has been connected.
