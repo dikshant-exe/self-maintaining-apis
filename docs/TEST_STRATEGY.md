@@ -156,3 +156,7 @@ Tests cover replacing one service token while preserving other services, adding 
 
 ## Collector retry and short-outage regression
 Both sample Collector exporters use a bounded 500-batch in-memory sending queue with two consumers and retry transient failures using exponential backoff for up to five minutes. The Compose CI pauses API Steward while the demo API continues generating instrumented requests, resumes the receiver, and asserts that at least five new request events arrive through the authenticated API. This tests recovery from a brief receiver interruption; it does not prove survival across Collector restarts, queue saturation, or an outage longer than the configured retry window. Persistent queue storage and saturation/soak testing remain open.
+
+
+## Live Compose backup/restore regression
+After real telemetry and the bounded load probe, CI runs the online backup helper against the running API Steward SQLite database, restores that backup to a separate path inside the container, and verifies `PRAGMA integrity_check`, schema version 7 and preservation of at least ten request events. The active database is never replaced. This is a live-database round trip, not a stop/swap/rollback or host-volume disaster-recovery drill.
