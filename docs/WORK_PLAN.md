@@ -60,7 +60,7 @@ Deliverables: safe simulator first, then one restricted adapter.
 Deliverables: a simple interface that makes system state and action risk obvious.
 
 ## Immediate next tasks
-1. Validate the authored Compose stack on a Docker-capable host and automate a real Collector smoke test in CI; this remains unverified runtime work, not a documentation checkbox.
+1. [x] Validate the three-service Compose stack in CI: build all containers, wait for service health, drive real instrumented HTTP requests through the Collector, and verify persisted request/5xx events through an authenticated operator session.
 2. [x] Per-user identities and role-based authorization implemented: schema v6 account-bound sessions, one-time first-admin bootstrap, PBKDF2-SHA256 password login, viewer/operator/admin permission checks, admin create/list/update/disable endpoints and dashboard account management. Remaining hardening: test upgrades from every supported schema version, account recovery/password reset workflow, and independent security review. Tenant isolation remains conditional on validated hosted/multi-tenant demand.
 3. [IN PROGRESS] Typed simulation-only policy now allowlists `notify_owner`, checks that the incident is open, records policy version plus preconditions/postconditions, attributes actions to the requesting account, and deduplicates requests by `Idempotency-Key`. Remaining: approval workflow and expiry, timeout/concurrency/rate limits, abort switch, and postcondition verification. Live infrastructure changes remain disabled.
 4. Add per-service credential rotation and onboarding tooling, plus explicit telemetry sampling controls.
