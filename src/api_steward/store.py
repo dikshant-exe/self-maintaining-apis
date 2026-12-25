@@ -739,7 +739,13 @@ class Store:
         authenticated: bool,
         max_tracked_clients: int = 10_000,
     ) -> int:
-        """Atomically throttle login attempts without storing raw client addresses."""
+        """Reserve a login attempt before password hashing, or clear the bucket on success.
+
+        Call with authenticated=False before credential verification. The write is
+        serialized so parallel requests from one client cannot all pass the
+        threshold check before incrementing the bucket. Call again with
+        authenticated=True only after successful verification to clear the bucket.
+        """
         if len(client_fingerprint) != 64:
             raise ValueError("client_fingerprint must be a SHA-256 hex digest")
         if max_failures < 1 or window_seconds < 1 or max_tracked_clients < 1:
@@ -771,14 +777,12 @@ class Store:
                        VALUES (?, ?, 1)""",
                     (client_fingerprint, now_epoch),
                 )
-                return window_seconds if max_failures == 1 else 0
+                return 0
 
             window_started_at = int(row["window_started_at"])
             failure_count = int(row["failure_count"])
             elapsed = max(0, now_epoch - window_started_at)
             retry_after = max(1, window_seconds - elapsed)
-            if failure_count >= max_failures:
-                return retry_after
 
             if authenticated:
                 db.execute(
@@ -787,13 +791,17 @@ class Store:
                 )
                 return 0
 
-            failure_count += 1
+            # Keep the existing policy: after max_failures - 1 failed attempts,
+            # the next request is rejected before expensive password verification.
+            if failure_count >= max_failures - 1:
+                return retry_after
+
             db.execute(
                 """UPDATE operator_login_attempts
-                   SET failure_count = ? WHERE client_fingerprint = ?""",
-                (failure_count, client_fingerprint),
+                   SET failure_count = failure_count + 1 WHERE client_fingerprint = ?""",
+                (client_fingerprint,),
             )
-            return retry_after if failure_count >= max_failures else 0
+            return 0
 
     def get_operator_session(
         self,
