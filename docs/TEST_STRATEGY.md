@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: user authentication and read-side authorization, token rotation tooling, large-volume/soak tests, Collector retry/backpressure validation, parent-span-to-server-request correlation, a full migration framework beyond the v1-to-v2 migration, and any live action adapter. Route-cardinality caps, event/dependency retention and v1-to-v2 dependency storage are implemented. Docker Compose is authored but was not run in the original development environment because Docker was not installed there.
+Still missing: token rotation tooling, large-volume/soak tests, Collector retry/backpressure validation, exhaustive upgrade tests from every supported schema version, backup/restore drills, and any live action adapter. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
 
 
 ## v0.3 ingestion security regressions
