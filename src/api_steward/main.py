@@ -373,12 +373,11 @@ def operator_login(
 
     # Reserve/check the caller's attempt before running PBKDF2. Locked-out
     # clients are rejected without paying the password-hash CPU cost.
-    retry_after = store.consume_operator_login_attempt(
+    retry_after, attempt_tracked = store.reserve_operator_login_attempt(
         client_fingerprint,
         int(time.time()),
         settings.operator_login_max_failures,
         settings.operator_login_window_seconds,
-        authenticated=False,
     )
     if retry_after:
         raise HTTPException(
@@ -400,6 +399,22 @@ def operator_login(
         )
 
     if not credential_valid:
+        if not attempt_tracked:
+            # The fingerprint table is full. Reject unknown failed clients
+            # without allocating more rows, while still allowing valid users.
+            retry_after = store.consume_operator_login_attempt(
+                client_fingerprint,
+                int(time.time()),
+                settings.operator_login_max_failures,
+                settings.operator_login_window_seconds,
+                authenticated=False,
+            )
+            if retry_after:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed operator logins; retry after the cooldown",
+                    headers={"Retry-After": str(retry_after)},
+                )
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
     # A successful login clears any earlier failures for this client.
