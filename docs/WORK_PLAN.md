@@ -72,3 +72,6 @@ A task is done only when code, tests, documentation, failure behavior and accept
 
 
 A local dotenv token rotation helper is implemented and tested. It does not integrate with remote secret managers or perform process restarts.
+
+
+Collector resilience now has bounded in-memory exporter queues, retry/backoff and a Compose CI receiver-outage regression. Remaining work is persistent queue storage, queue-saturation/soak testing and recovery across Collector restarts.
