@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Collector queue/retry behavior during a short API Steward outage."""
+"""Exercise persistent Collector queue recovery across an API outage and restart."""
 
 from __future__ import annotations  # noqa: I001
 
@@ -13,7 +13,6 @@ import urllib.request
 
 
 BASE_URL = os.getenv("API_STEWARD_SMOKE_BASE_URL", "http://127.0.0.1:8000")
-DEMO_URL = os.getenv("API_STEWARD_DEMO_BASE_URL", "http://127.0.0.1:8080")
 USERNAME = os.environ["API_STEWARD_BOOTSTRAP_ADMIN_USERNAME"]
 PASSWORD = os.environ["API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD"]
 SERVICE = "payments-api"
@@ -68,7 +67,14 @@ def main() -> int:
             check=True,
             timeout=60,
         )
-        # Let the Collector attempt export while the receiver is unavailable.
+        # Allow the Collector to persist failed-export batches before restarting it.
+        time.sleep(5)
+        subprocess.run(
+            ["docker", "compose", "restart", "--timeout", "10", "otel-collector"],
+            check=True,
+            timeout=45,
+        )
+        # Give the restarted Collector a moment to reopen its on-disk queue.
         time.sleep(3)
     finally:
         if paused:
@@ -87,14 +93,14 @@ def main() -> int:
 
     if len(new_events) < 5:
         raise RuntimeError(
-            "Collector did not deliver enough events after the short API outage: "
+            "Collector did not recover its queued events after API and Collector restart: "
             f"expected at least 5 new events, received {len(new_events)}"
         )
 
     failures = sum(500 <= int(event.get("status_code", 0)) <= 599 for event in new_events)
     print(
-        "Collector retry verified: "
-        f"{len(new_events)} new {SERVICE} events arrived after the API receiver recovered; "
+        "Persistent Collector queue verified: "
+        f"{len(new_events)} new {SERVICE} events arrived after the API recovered; "
         f"{failures} were synthetic HTTP 5xx events."
     )
     return 0
