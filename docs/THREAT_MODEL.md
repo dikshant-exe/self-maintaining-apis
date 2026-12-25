@@ -88,4 +88,4 @@ The login-throttle table has a 10,000-fingerprint ceiling. At capacity, new unkn
 
 
 ## Collector delivery limits
-The sample exporters use a bounded in-memory queue and transient retry. This reduces loss during brief receiver interruptions but the queue is lost if the Collector restarts and can fill during sustained outages. The CI outage test covers only short receiver unavailability. Use network isolation and TLS for non-local deployments; persistent queue storage, queue saturation tests and operational alerting remain release-hardening work.
+The Compose Collector uses a bounded file-backed sending queue on a dedicated named volume and retries transient failures for up to five minutes. CI verifies that queued telemetry survives a Collector container restart during a brief API receiver outage. The standalone example remains memory-backed unless persistent storage is configured. Disk failure/exhaustion, queue saturation and outages beyond the retry window can still lose telemetry; queue monitoring, saturation testing and operational alerting remain release-hardening work.
