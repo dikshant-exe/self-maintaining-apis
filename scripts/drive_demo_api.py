@@ -20,7 +20,7 @@ def wait_for(url: str, label: str, timeout_seconds: int = 45) -> bool:
             with urllib.request.urlopen(url, timeout=2):
                 print(f"{label} is ready")
                 return True
-        except (OSError, urllib.error.URLError, TimeoutError, urllib.error.HTTPError):
+        except OSError:
             time.sleep(0.5)
     print(f"Timed out waiting for {label} at {url}")
     return False
