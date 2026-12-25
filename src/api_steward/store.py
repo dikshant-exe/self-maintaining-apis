@@ -729,6 +729,68 @@ class Store:
                 ),
             )
 
+    def reserve_operator_login_attempt(
+        self,
+        client_fingerprint: str,
+        now_epoch: int,
+        max_failures: int,
+        window_seconds: int,
+        *,
+        max_tracked_clients: int = 10_000,
+    ) -> tuple[int, bool]:
+        """Atomically reserve a login attempt before password verification.
+
+        Returns (retry_after, tracked). A full fingerprint table leaves a new
+        client untracked so valid credentials can still authenticate; callers
+        must apply the legacy capacity rejection after a failed verification.
+        """
+        if len(client_fingerprint) != 64:
+            raise ValueError("client_fingerprint must be a SHA-256 hex digest")
+        if max_failures < 1 or window_seconds < 1 or max_tracked_clients < 1:
+            raise ValueError("login rate-limit bounds must be positive")
+
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "DELETE FROM operator_login_attempts WHERE window_started_at <= ?",
+                (now_epoch - window_seconds,),
+            )
+            row = db.execute(
+                """SELECT window_started_at, failure_count
+                   FROM operator_login_attempts WHERE client_fingerprint = ?""",
+                (client_fingerprint,),
+            ).fetchone()
+            if row is None:
+                tracked_clients = int(
+                    db.execute("SELECT COUNT(*) FROM operator_login_attempts").fetchone()[0]
+                )
+                if tracked_clients >= max_tracked_clients:
+                    return 0, False
+                db.execute(
+                    """INSERT INTO operator_login_attempts
+                       (client_fingerprint, window_started_at, failure_count)
+                       VALUES (?, ?, 1)""",
+                    (client_fingerprint, now_epoch),
+                )
+                return 0, True
+
+            elapsed = max(0, now_epoch - int(row["window_started_at"]))
+            retry_after = max(1, window_seconds - elapsed)
+            failure_count = int(row["failure_count"])
+            if failure_count >= max_failures - 1:
+                db.execute(
+                    """UPDATE operator_login_attempts
+                       SET failure_count = failure_count + 1 WHERE client_fingerprint = ?""",
+                    (client_fingerprint,),
+                )
+                return retry_after, True
+            db.execute(
+                """UPDATE operator_login_attempts
+                   SET failure_count = failure_count + 1 WHERE client_fingerprint = ?""",
+                (client_fingerprint,),
+            )
+            return 0, True
+
     def consume_operator_login_attempt(
         self,
         client_fingerprint: str,
