@@ -64,7 +64,7 @@ Deliverables: a simple interface that makes system state and action risk obvious
 2. [x] Per-user identities and role-based authorization implemented: schema v6 account-bound sessions, one-time first-admin bootstrap, PBKDF2-SHA256 password login, viewer/operator/admin permission checks, admin create/list/update/disable endpoints and dashboard account management. Remaining hardening: test upgrades from every supported schema version, account recovery/password reset workflow, and independent security review. Tenant isolation remains conditional on validated hosted/multi-tenant demand.
 3. [IN PROGRESS] Typed simulation-only policy now allowlists `notify_owner`, checks that the incident is open, records policy version plus preconditions/postconditions, attributes actions to the requesting account, and deduplicates requests by `Idempotency-Key`. Remaining: approval workflow and expiry, timeout/concurrency/rate limits, abort switch, and postcondition verification. Live infrastructure changes remain disabled.
 4. Add per-service credential rotation and onboarding tooling, plus explicit telemetry sampling controls.
-5. [IN PROGRESS] Migration upgrade coverage from v1-v6 to v7 and a WAL-aware, integrity-checked SQLite online-backup helper are implemented. Remaining: rehearse a production-like stop/swap/rollback restore, define backup retention/scheduling, validate Collector retry/backpressure, and run sustained load/soak tests. A bounded 120-request/eight-worker API probe now runs in Compose CI. Evaluate PostgreSQL only if multi-user or concurrency needs justify it.
+5. [IN PROGRESS] Migration upgrade coverage from v1-v6 to v7, WAL-aware online backup, restore-to-new-path and live-database CI round-trip are implemented. Compose CI exercises Collector queue recovery across a receiver outage and Collector restart, plus a bounded 120-request/eight-worker API probe. Remaining: production-like stop/swap/rollback rehearsal, backup scheduling/off-host retention, queue saturation and sustained load/soak tests. Evaluate PostgreSQL only if multi-user or concurrency needs justify it.
 6. Validate the problem with real API operators before expanding the feature surface.
 
 ## Definition of done
@@ -74,7 +74,7 @@ A task is done only when code, tests, documentation, failure behavior and accept
 A local dotenv token rotation helper is implemented and tested. It does not integrate with remote secret managers or perform process restarts.
 
 
-Collector resilience now has bounded in-memory exporter queues, retry/backoff and a Compose CI receiver-outage regression. Remaining work is persistent queue storage, queue-saturation/soak testing and recovery across Collector restarts.
+Collector resilience now has a bounded file-backed Compose queue on a dedicated volume, retry/backoff and a CI regression that restarts the Collector during a receiver outage and verifies queued telemetry is delivered after recovery. Remaining: queue saturation/soak testing and disk-failure/volume-recovery validation. The standalone example remains memory-backed unless persistent storage is configured.
 
 
 Compose CI now performs a live WAL-mode SQLite backup and restore-to-new-path check after telemetry/load verification. The restored copy is integrity-checked and checked for schema v7 and retained events; active database cutover remains deliberately manual and untested.
