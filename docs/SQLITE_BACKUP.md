@@ -14,8 +14,18 @@ The destination directory must already exist. The command:
 - Creates the backup with owner-only file permissions where the platform supports POSIX permissions.
 - Refuses to replace an existing destination by default. Use `--overwrite` only when replacement is intentional.
 
-Do not treat a successful backup as a completed disaster-recovery plan. Keep backups outside the database volume and test restore procedures for the actual deployment environment. API Steward does not yet ship an automated restore command or a scheduled backup service.
+Do not treat a successful backup as a completed disaster-recovery plan. Keep backups outside the database volume and test restore procedures for the actual deployment environment. API Steward provides a restore-to-new-path command, but it does not automatically replace the active database or schedule backups.
 
-## Restore status
+## Restore to a new database path
 
-A restore drill is still a release gate. Before restoring any copy, stop the application and all processes that can open the database, preserve the current database and its sidecar files, and validate the candidate backup. Do not replace a live database or copy only the main database file while WAL mode is active. Document and rehearse the exact restore sequence for the target deployment before relying on it operationally.
+Restore a candidate backup to a separate path first:
+
+```bash
+python -m api_steward.backup --restore ./backups/api-steward-20261225.sqlite3 ./data/api-steward-restored.sqlite3
+```
+
+The restore command verifies the source backup, copies it through SQLite's backup API, checks the restored database with `PRAGMA integrity_check`, and refuses to overwrite an existing destination. It does not replace the active database.
+
+For an operational cutover, validate the restored database and application configuration first. Then stop the application and every process that can open the database, preserve the active database and its `-wal`/`-shm` sidecars, and perform a deployment-specific swap with a rollback path. Never replace a live database or copy only the main database file while WAL mode is active.
+
+Automated restore-to-new-path and round-trip integrity tests are covered in CI. A production-like stop/swap/rollback drill, backup scheduling, off-host retention and recovery-time measurement remain release gates.
