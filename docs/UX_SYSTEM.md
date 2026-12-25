@@ -45,3 +45,13 @@ The overview is organized around an operational scan rather than a generic KPI-c
 - Reliability context is explicit: five-minute detector window, 5xx-based availability proxy, telemetry source and simulation-only remediation.
 - Dependency aggregates are not repeated on the overview; they belong with service investigation where they can be interpreted in context.
 Design references reviewed: Grafana's observability homepage, Datadog's service page, Sentry's issue triage/details and Linear's compact list/navigation patterns. The implementation borrows workflow principles, not their branding or visual assets.
+
+
+## Service profile redesign (December 2026)
+The service page is an investigation workspace rather than a second overview dashboard:
+- A compact service header keeps identity, current health and last observed signal together.
+- Six concise indicators expose traffic, 5xx rate, p95 latency and the configured SLO estimate.
+- Normalized route performance is the primary table; route aggregates remain distinct from service-level p95.
+- Active incidents are scoped to the selected service and link into the existing incident desk.
+- Recent request rows expose only normalized routes and safe metadata; trace inspection reveals redacted child dependency spans.
+- SLO copy explicitly describes 5xx-based availability as a proxy rather than a complete business SLI.
