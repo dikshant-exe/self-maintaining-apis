@@ -794,6 +794,11 @@ class Store:
             # Keep the existing policy: after max_failures - 1 failed attempts,
             # the next request is rejected before expensive password verification.
             if failure_count >= max_failures - 1:
+                db.execute(
+                    """UPDATE operator_login_attempts
+                       SET failure_count = failure_count + 1 WHERE client_fingerprint = ?""",
+                    (client_fingerprint,),
+                )
                 return retry_after
 
             db.execute(
