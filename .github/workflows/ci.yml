@@ -26,7 +26,7 @@ jobs:
       - name: Run tests
         run: python -m pytest
       - name: Compile Python modules
-        run: python -m compileall -q src tests
+        run: python -m compileall -q src tests scripts
       - name: Check frontend JavaScript syntax
         run: node --check frontend/app.js
 
