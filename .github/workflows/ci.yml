@@ -59,6 +59,8 @@ jobs:
         run: python scripts/drive_demo_api.py --count 15
       - name: Verify ingested telemetry through the authenticated API
         run: python scripts/verify_compose_stack.py
+      - name: Verify Collector retry after a brief receiver outage
+        run: python scripts/test_collector_retry.py
       - name: Run bounded concurrent API load probe
         run: python scripts/load_demo_api.py --requests 120 --concurrency 8
       - name: Collect service logs on failure
