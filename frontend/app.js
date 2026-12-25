@@ -664,7 +664,31 @@ function renderSettings() {
           </div>`).join('')}
       </div>
     </section>` : ''
-  root.innerHTML = `${pageHeading('CONFIGURATION', 'A small control plane, intentionally.', 'Local development configuration and the integrations that shape the next milestones.')}
+  const setupSnippets = {
+    token: 'python -c "import secrets; print(secrets.token_urlsafe(32))"',
+    env: 'API_STEWARD_SERVICE_INGEST_TOKENS=\'{"orders-api":"replace-with-a-unique-random-token-at-least-32-characters"}\'',
+    collector: 'exporters:\n  otlp_http/api_steward:\n    endpoint: http://<api-steward-host>:8000/v1/otlp\n    encoding: json\n    compression: none\n    headers:\n      Authorization: "Bearer <service-ingest-token>"\n\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      processors: [memory_limiter, batch]\n      exporters: [otlp_http/api_steward]',
+  }
+  const telemetrySetupPanel = `
+    <section class="panel telemetry-setup-panel">
+      <div class="telemetry-setup-head"><div><div class="panel-kicker">GETTING DATA IN</div><h2>Connect a service</h2><p>Send OpenTelemetry traces through a Collector. Credentials stay in your environment; the dashboard never reads or displays token values.</p></div><div class="telemetry-setup-status"><i class="telemetry-state ${state.config?.configured_service_credentials ? 'fresh' : 'unknown'}"></i><span>${state.config?.configured_service_credentials ? 'Ingestion credentials configured' : 'No ingestion credentials configured'}</span></div></div>
+      <div class="telemetry-setup-stats">
+        <div><span>INGEST AUTH</span><strong>${state.config?.ingest_authentication_required ? 'Required' : 'Optional'}</strong></div>
+        <div><span>SERVICE TOKENS</span><strong>${number(state.config?.configured_service_credentials ?? 0)} configured</strong></div>
+        <div><span>OTLP BODY LIMIT</span><strong>${state.config?.max_otlp_body_bytes ? (state.config.max_otlp_body_bytes / 1024 / 1024).toFixed(0) + ' MB' : '—'}</strong></div>
+        <div><span>EVENT RATE LIMIT</span><strong>${state.config?.max_ingest_events_per_minute ? number(state.config.max_ingest_events_per_minute) + ' / min' : '—'}</strong></div>
+      </div>
+      <div class="telemetry-setup-steps">
+        <article><div class="setup-step-number">01</div><div><strong>Create a service token</strong><p>Generate a unique random secret for each service. Keep it in a secret manager or environment variable, never in source control.</p><pre class="setup-code">${escapeHtml(setupSnippets.token)}</pre><button class="text-action setup-copy" data-copy-snippet="token">Copy command</button></div></article>
+        <article><div class="setup-step-number">02</div><div><strong>Register the service credential</strong><p>Add the service name and token to the API Steward environment. The service name must match the telemetry resource's <code>service.name</code>.</p><pre class="setup-code">${escapeHtml(setupSnippets.env)}</pre><button class="text-action setup-copy" data-copy-snippet="env">Copy environment line</button></div></article>
+        <article><div class="setup-step-number">03</div><div><strong>Export OTLP/HTTP JSON</strong><p>Configure your Collector exporter to send JSON-encoded traces to the ingestion endpoint with the service token as a Bearer credential.</p><pre class="setup-code">${escapeHtml(setupSnippets.collector)}</pre><button class="text-action setup-copy" data-copy-snippet="collector">Copy Collector exporter</button></div></article>
+        <article><div class="setup-step-number">04</div><div><strong>Verify incoming traffic</strong><p>Restart API Steward after changing environment values, then send traces. A service appears in the overview after valid SERVER spans are accepted.</p><span class="setup-endpoint">POST <code>/v1/otlp</code> · <code>Authorization: Bearer …</code></span></div></article>
+      </div>
+      <div class="telemetry-setup-footer"><span>Local end-to-end example</span><code>docker compose up --build</code><span>Then run</span><code>python scripts/drive_demo_api.py</code></div>
+      <p class="telemetry-setup-warning">The receiver accepts OTLP/HTTP JSON, not binary protobuf. CLIENT spans become redacted dependency evidence; SERVER spans become inbound request events. Do not expose the Collector receiver publicly without authentication and TLS.</p>
+    </section>`
+  root.innerHTML = `${pageHeading('CONFIGURATION', 'A small control plane, intentionally.', 'Runtime policy, telemetry connections and account access for this local instance.')}
+    ${telemetrySetupPanel}
     <div class="settings-grid">
       <section class="panel settings-panel"><div class="panel-kicker">CONTROL PLANE</div><h2>Connection</h2><div class="setting-row"><div><strong>API endpoint</strong><small>Same-origin local FastAPI server</small></div><code>127.0.0.1:8000</code></div><div class="setting-row"><div><strong>Dashboard refresh</strong><small>Periodic read-only refresh</small></div><code>30 seconds</code></div><div class="setting-row"><div><strong>Last successful sync</strong><small>Dashboard response</small></div><code>${state.lastUpdated ? dateTime(state.lastUpdated) : 'Not connected'}</code></div><div class="setting-row"><div><strong>Persistence</strong><small>Single-node development store</small></div><code>SQLite · WAL</code></div><div class="setting-row"><div><strong>Readiness endpoint</strong><small>Database connection check</small></div><code>/ready</code></div><div class="setting-row"><div><strong>Operator session</strong><small>Individual account · HttpOnly cookie · session-bound CSRF</small></div><code>${state.config?.operator_authentication_configured ? Math.round((state.config.operator_session_ttl_seconds || 0) / 3600) + 'h expiry' : 'Not configured'}</code></div><div class="setting-row"><div><strong>Login attempt limit</strong><small>Keyed client fingerprint · successful login resets counter</small></div><code>${state.config?.operator_login_max_failures ?? '—'} failures / ${state.config?.operator_login_window_seconds == null ? '—' : Math.round(state.config.operator_login_window_seconds / 60) + ' min'}</code></div></section>
       <section class="panel settings-panel"><div class="panel-kicker">DETECTION POLICY</div><h2>Current signal thresholds</h2><div class="setting-row"><div><strong>Detection window</strong><small>Rolling event window</small></div><code>${state.config?.detection_window_seconds ?? '—'} seconds</code></div><div class="setting-row"><div><strong>Minimum samples</strong><small>Before request or dependency signals evaluate</small></div><code>${state.config?.minimum_samples ?? '—'} requests</code></div><div class="setting-row"><div><strong>5xx error-rate threshold</strong><small>Request and dependency error-rate threshold</small></div><code>${state.config ? percent(state.config.error_rate_threshold) : '—'}</code></div><div class="setting-row"><div><strong>p95 latency threshold</strong><small>Warning threshold</small></div><code>${state.config ? latency(state.config.p95_latency_threshold_ms) : '—'}</code></div><div class="setting-row"><div><strong>Availability SLO</strong><small>Rolling service budget window</small></div><code>${state.config ? percent(state.config.availability_slo, 1) : '—'} · ${state.config?.slo_window_days ?? '—'} days</code></div></section>
@@ -673,6 +697,18 @@ function renderSettings() {
       <section class="panel settings-panel"><div class="panel-kicker">LOCAL DEMO</div><h2>Controlled traffic generator</h2><p class="note-copy">Generate sample request events for four local services: a payment API with elevated 5xx responses, a catalog API with high latency, and two healthy APIs. The generator writes only to this development database.</p><button class="button button-primary" id="seed-settings" ${state.seeding ? 'disabled' : ''}>＋  ${state.seeding ? 'Generating…' : 'Generate demo telemetry'}</button><div class="setting-row" style="margin-top:14px"><div><strong>External notifications</strong><small>Not configured</small></div><span class="setting-badge disabled">Disabled</span></div><div class="setting-row"><div><strong>Live remediation</strong><small>No execution adapter available</small></div><span class="setting-badge disabled">Disabled</span></div></section>
       ${adminPanel}
     </div><div class="footer-note">Individual accounts now support viewer, operator and administrator permissions. Legacy shared-token login remains temporarily available for compatibility; tenant isolation is not implemented. Keep the console on localhost or a trusted private network.</div>`
+  root.querySelectorAll('[data-copy-snippet]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const value = setupSnippets[button.dataset.copySnippet]
+      if (!value) return
+      try {
+        await navigator.clipboard.writeText(value)
+        showNotice('Setup snippet copied to clipboard.')
+      } catch {
+        showNotice('Clipboard access was blocked. Select and copy the snippet manually.')
+      }
+    })
+  })
   $('#seed-settings').addEventListener('click', () => void seedDemo())
   $('#create-user-form')?.addEventListener('submit', (event) => void createOperatorUser(event))
   root.querySelectorAll('[data-save-user]').forEach((button) => {
