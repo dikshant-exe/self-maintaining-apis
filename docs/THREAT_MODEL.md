@@ -65,7 +65,7 @@ Body-size limits do not replace authentication, rate limiting or network isolati
 
 
 ## v0.7 login-attempt control
-The login endpoint applies a persistent fixed-window failure counter using a keyed digest of the direct client address. Raw client addresses are not written to SQLite. The counter is serialized with `BEGIN IMMEDIATE`, expires after the configured window, and is cleared after a successful login. The initial policy is eight failures per 15 minutes. This is a local first control: deployments behind a shared reverse proxy must configure a proxy-level login limit as well, and should not trust arbitrary forwarded-address headers.
+The login endpoint applies a persistent fixed-window attempt reservation using a keyed digest of the direct client address. A reservation is written under `BEGIN IMMEDIATE` before account password verification, so a locked-out client is rejected before the PBKDF2 work factor is paid; successful authentication clears the bucket. Raw client addresses are not written to SQLite. Buckets expire after the configured window. The initial policy is eight attempts per 15 minutes, with the request that reaches the threshold rejected. This is a local first control: concurrent/distributed traffic and clients rotating source addresses still require proxy-level rate limiting, and deployments should not trust arbitrary forwarded-address headers.
 
 
 The login-throttle table has a 10,000-fingerprint ceiling. At capacity, new unknown failed-login fingerprints are rejected without allocating a row; valid operator credentials are still allowed. This bounds persistent state but is not a substitute for upstream request-rate limiting.
