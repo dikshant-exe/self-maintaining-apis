@@ -155,7 +155,7 @@ Tests cover replacing one service token while preserving other services, adding 
 
 
 ## Collector retry and short-outage regression
-Both sample Collector exporters use a bounded 500-batch in-memory sending queue with two consumers and retry transient failures using exponential backoff for up to five minutes. The Compose CI pauses API Steward while the demo API continues generating instrumented requests, resumes the receiver, and asserts that at least five new request events arrive through the authenticated API. This tests recovery from a brief receiver interruption; it does not prove survival across Collector restarts, queue saturation, or an outage longer than the configured retry window. Persistent queue storage and saturation/soak testing remain open.
+The Compose Collector uses a bounded 500-batch file-backed sending queue on a dedicated named volume with two consumers and retries transient failures for up to five minutes. CI pauses API Steward while the demo API generates instrumented requests, restarts the Collector while the receiver is unavailable, resumes the receiver, and verifies queued events arrive through the authenticated API. This tests recovery across a Collector restart during a brief outage; disk failure/exhaustion, queue saturation and outages beyond the retry window remain untested. The standalone example remains memory-backed unless persistent storage is configured.
 
 
 ## Live Compose backup/restore regression
