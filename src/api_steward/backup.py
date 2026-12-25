@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 import tempfile
 from pathlib import Path
 
@@ -47,11 +48,11 @@ def backup_database(
     try:
         os.chmod(temporary, 0o600)
         source_uri = source.resolve().as_uri() + "?mode=ro"
-        with sqlite3.connect(source_uri, uri=True, timeout=10) as source_db:
-            with sqlite3.connect(temporary, timeout=10) as backup_db:
+        with closing(sqlite3.connect(source_uri, uri=True, timeout=10)) as source_db:
+            with closing(sqlite3.connect(temporary, timeout=10)) as backup_db:
                 source_db.backup(backup_db, pages=256, sleep=0.05)
 
-        with sqlite3.connect(f"file:{temporary.as_posix()}?mode=ro", uri=True) as check_db:
+        with closing(sqlite3.connect(f"file:{temporary.as_posix()}?mode=ro", uri=True)) as check_db:
             result = check_db.execute("PRAGMA integrity_check").fetchone()
         if result is None or result[0] != "ok":
             raise BackupError(f"backup integrity check failed: {result[0] if result else 'no result'}")
@@ -64,7 +65,6 @@ def backup_database(
             # silently overwrite that file.
             os.link(temporary, destination)
             temporary.unlink()
-        os.chmod(destination, 0o600)
         return destination
     except FileExistsError:
         raise
