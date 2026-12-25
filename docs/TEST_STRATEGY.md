@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: token rotation tooling, large-volume/soak tests, Collector retry/backpressure validation, exhaustive upgrade tests from every supported schema version, backup/restore drills, and any live action adapter. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
+Still missing: token rotation tooling, sustained large-volume/soak tests, Collector retry/backpressure validation, a production-like restore stop/swap/rollback drill, scheduled backup/retention, and any live action adapter. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
 
 
 ## v0.3 ingestion security regressions
@@ -144,3 +144,7 @@ This verifies the local three-container telemetry path and authenticated read su
 - Backup tests cover invalid/missing sources, same-path rejection, WAL consistency and owner-only file permissions on POSIX systems.
 - Upgrade tests exercise each supported starting schema version v1 through v6 to current schema v7 and assert preservation of representative event, incident and dry-run records.
 - Restore-to-new-path round-trip tests verify source and restored integrity and preserve records; existing destination and corrupt backup cases are rejected. A production-like stop/swap/rollback drill, scheduled backup automation, backup retention policy and sustained load/soak testing remain release gaps.
+
+
+## Bounded concurrent API load probe
+The Compose CI stack runs `scripts/load_demo_api.py` with 120 concurrent requests at a maximum of eight workers. It reports p50/p95/p99 latency, throughput, HTTP status classes and transport errors. The probe fails on transport errors or unexpected non-2xx responses. It is a short regression probe on the demo API, not a capacity claim, soak test or production benchmark.
