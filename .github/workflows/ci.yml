@@ -29,3 +29,31 @@ jobs:
         run: python -m compileall -q src tests
       - name: Check frontend JavaScript syntax
         run: node --check frontend/app.js
+
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Create isolated demo credentials
+        run: |
+          echo "API_STEWARD_DEMO_INGEST_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')" >> "$GITHUB_ENV"
+          echo "API_STEWARD_BOOTSTRAP_ADMIN_USERNAME=ci-admin" >> "$GITHUB_ENV"
+          echo "API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')" >> "$GITHUB_ENV"
+      - name: Build and start the Compose stack
+        run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Drive real instrumented HTTP traffic
+        run: python scripts/drive_demo_api.py --count 15
+      - name: Verify ingested telemetry through the authenticated API
+        run: python scripts/verify_compose_stack.py
+      - name: Collect service logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop Compose stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
