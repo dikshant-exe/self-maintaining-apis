@@ -75,3 +75,6 @@ A local dotenv token rotation helper is implemented and tested. It does not inte
 
 
 Collector resilience now has bounded in-memory exporter queues, retry/backoff and a Compose CI receiver-outage regression. Remaining work is persistent queue storage, queue-saturation/soak testing and recovery across Collector restarts.
+
+
+Compose CI now performs a live WAL-mode SQLite backup and restore-to-new-path check after telemetry/load verification. The restored copy is integrity-checked and checked for schema v7 and retained events; active database cutover remains deliberately manual and untested.
