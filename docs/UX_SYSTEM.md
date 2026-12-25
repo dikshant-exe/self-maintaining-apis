@@ -74,3 +74,12 @@ The configuration page opens with a practical service-connection workflow rather
 - Snippets use placeholders for secrets and hostnames. Copy controls copy only the visible snippet; no credentials are generated or transmitted by the dashboard.
 - The setup distinguishes SERVER request events from redacted CLIENT dependency evidence and warns that this receiver does not accept binary protobuf.
 - The existing local Compose demo remains a separate end-to-end path, not evidence that an external service has been connected.
+
+
+## Action center audit workflow (December 2026)
+The action center presents the persisted simulation log as an investigation surface:
+- Summary counts distinguish total records, simulation records, actor-attributed records and live actions (always zero in this build).
+- Search covers action name, incident title/service/ID, record ID, policy version and actor ID; the record-type filter is applied locally to the fetched audit log.
+- Each row links back to its related incident and can expand to inspect the stored record ID, policy version, actor attribution, idempotency key, timestamp, preconditions and postconditions.
+- Legacy records without actor attribution or idempotency metadata are labelled as such rather than assigned invented values.
+- The evidence panel explicitly states that a simulation record is not proof of an external notification or infrastructure change. No execution adapter or new backend capability is introduced.
