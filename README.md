@@ -125,7 +125,7 @@ The current release implements the initial observation and deterministic detecti
 - frontend: plain HTML, CSS and JavaScript served by FastAPI; no npm build step.
 - compose.yaml: local three-service telemetry demo.
 - examples: demo API, event payloads and Collector configurations.
-- scripts: local OTLP and HTTP demo drivers.
+- scripts: local OTLP/HTTP demo drivers, telemetry verification and bounded concurrent load probe.
 - docs: product, market, architecture, UX, security, setup, work plan and roadmap.
 - tests: API and ingestion integration tests.
 - .github/workflows: test and syntax-check workflow.
