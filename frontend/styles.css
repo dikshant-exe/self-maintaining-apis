@@ -71,3 +71,41 @@
 @media(max-width:1120px){.overview-layout{grid-template-columns:minmax(0,1fr)}.overview-aside{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.overview-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.overview-stats>div:nth-child(3){border-right:0}.overview-stats>div:nth-child(-n+3){border-bottom:1px solid var(--border)}.overview-aside{grid-template-columns:1fr}.overview-meta{gap:10px}.overview-service-panel .table-wrap{overflow-x:auto}.overview-service-panel .service-table{min-width:650px}}
 @media(max-width:420px){.overview-stats>div{padding:11px 10px}.overview-stats strong{font-size:16px}.overview-stats span{font-size:9px}}
+
+
+/* Service profile: operational detail page with route inventory as the primary work surface. */
+.service-header-spacer{flex:1}
+.service-last-seen{font-size:10px;color:var(--muted)}
+.service-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border:1px solid var(--border);border-radius:7px;background:var(--surface);margin:9px 0 15px}
+.service-kpis>div{padding:12px 13px;min-width:0;border-right:1px solid var(--border)}
+.service-kpis>div:last-child{border-right:0}
+.service-kpis span,.service-kpis small{display:block;color:var(--muted);font-size:9px}
+.service-kpis strong{display:block;margin:7px 0 4px;font-size:17px;letter-spacing:-.35px;white-space:nowrap}
+.service-kpis small{font-size:9px;line-height:1.4}
+.service-kpis .value-warning{color:var(--amber)}
+.service-detail-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,.8fr);gap:14px;align-items:start}
+.service-routes-panel{min-width:0}
+.service-routes-panel .route-table{min-width:620px}
+.service-side-column{display:grid;gap:14px;min-width:0}
+.service-incident-row{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;background:transparent;border:0;border-top:1px solid var(--border-soft);text-align:left;color:var(--text)}
+.service-incident-row:hover{background:var(--surface-2)}
+.service-incident-row>span{display:grid;gap:4px;min-width:0;flex:1}
+.service-incident-row strong{font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.service-incident-row small{font-size:9px;color:var(--muted)}
+.service-incident-row>b{color:var(--muted);font-weight:400}
+.service-side-empty{padding:15px;color:var(--muted);font-size:10px}
+.service-slo-lines{padding:0 15px}
+.service-slo-lines>div{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border-soft);font-size:10px}
+.service-slo-lines span{color:var(--muted)}
+.service-slo-lines strong{font-size:10px}
+.service-slo-panel>p{margin:10px 15px 15px;color:var(--muted);font-size:9px;line-height:1.6}
+.service-requests-panel{margin-top:14px}
+.service-requests-panel .route-table{min-width:650px}
+.http-status{font:10px 'DM Mono',monospace;color:var(--text)}
+.http-status.is-error{color:var(--red)}
+.http-status.is-warning{color:var(--amber)}
+.request-error-row{background:#ff8d8b08}
+.service-evidence-panel{margin-top:14px}
+.service-evidence-panel .route-table{min-width:560px}
+@media(max-width:1180px){.service-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.service-kpis>div:nth-child(3){border-right:0}.service-kpis>div:nth-child(-n+3){border-bottom:1px solid var(--border)}.service-detail-grid{grid-template-columns:minmax(0,1fr)}.service-side-column{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.service-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.service-kpis>div:nth-child(3){border-right:1px solid var(--border)}.service-kpis>div:nth-child(2n){border-right:0}.service-kpis>div:nth-child(-n+4){border-bottom:1px solid var(--border)}.service-side-column{grid-template-columns:1fr}.service-last-seen{display:none}.service-detail-grid{gap:10px}.service-requests-panel{margin-top:10px}}
