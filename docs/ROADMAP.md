@@ -35,6 +35,7 @@ Status: first trace-ingestion vertical slice implemented.
 - [x] Correlate SERVER request spans with CLIENT dependency spans using trace and parent-span identity.
 - [x] Add dependency redaction, route-cardinality caps and atomic per-service ingestion quotas.
 - [ ] Add explicit telemetry sampling controls.
+- [x] Configure bounded in-memory Collector exporter queues and retry/backoff; exercise delivery after a brief receiver outage in Compose CI.
 - [x] Build and run the three-service Compose stack in CI; send real instrumented requests through the Collector and verify persisted request/5xx events through authenticated API reads.
 Exit: a developer can instrument a local FastAPI app with minimal application changes.
 
@@ -82,12 +83,13 @@ Exit: AI improves investigation speed without changing authorization decisions.
 ## M7 — Hardening and release candidate
 - [x] Multi-user authentication and role-based access: one-time first-admin bootstrap, PBKDF2-SHA256 password login, account-bound sessions, viewer/operator/admin route permissions, admin account management and session revocation tests.
 - [ ] Tenant isolation if hosted/multi-tenant use is validated.
-- [ ] Secrets handling and rotation guidance.
+- [x] Local dotenv service-token rotation helper and operator guidance; remote secret-manager integration remains open.
 - [ ] Threat-model review and security testing.
 - [x] SQLite online backup helper with WAL-aware backup, integrity verification, atomic publication and no-overwrite default.
 - [x] Upgrade regression tests from every supported starting schema version v1-v6 to schema v7.
 - [x] Restore-to-new-path command and round-trip integrity/safety tests.
 - [x] Bounded concurrent API regression probe (120 requests, up to 8 workers) in Compose CI; reports p50/p95/p99 and throughput.
+- [ ] Persistent Collector queue storage and saturation/soak testing.
 - [ ] Production-like stop/swap/rollback drill, scheduled backup/retention policy and sustained load/soak tests.
 - [ ] SBOM, dependency scanning and release workflow.
 - [ ] Documentation, demo environment and reproducible benchmarks.
