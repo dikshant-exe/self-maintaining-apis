@@ -123,6 +123,24 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "Idempotency-Key"],
 )
 
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next: Any) -> Response:
+    """Apply conservative browser protections to API and dashboard responses."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path.startswith("/v1/") or request.url.path == "/metrics":
+        response.headers["Cache-Control"] = "no-store"
+    if settings.operator_cookie_secure or request.url.scheme == "https":
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+    return response
+
+
 
 
 def _authenticated_service(authorization: str | None) -> str | None:
