@@ -267,3 +267,31 @@ def test_schema_v6_upgrade_adds_policy_audit_fields_and_preserves_dry_runs(tmp_p
     assert action["postconditions"] == []
     assert action["idempotency_key"] is None
     assert action["requested_by_user_id"] is None
+
+
+def test_login_attempt_reservation_blocks_before_hashing_and_handles_capacity(tmp_path):
+    store = Store(str(tmp_path / "login-reservation.sqlite3"))
+    first = "a" * 64
+    second = "b" * 64
+
+    assert store.reserve_operator_login_attempt(
+        first, 10_000, 2, 600, max_tracked_clients=1
+    ) == (0, True)
+    # At the threshold, the next attempt is blocked while remaining tracked.
+    retry_after, tracked = store.reserve_operator_login_attempt(
+        first, 10_001, 2, 600, max_tracked_clients=1
+    )
+    assert retry_after == 599
+    assert tracked is True
+
+    # A new fingerprint is not allocated when the table is full. The API can
+    # still verify it, then allow valid credentials or reject invalid ones.
+    assert store.reserve_operator_login_attempt(
+        second, 10_002, 2, 600, max_tracked_clients=1
+    ) == (0, False)
+    assert store.consume_operator_login_attempt(
+        second, 10_002, 2, 600, authenticated=False, max_tracked_clients=1
+    ) == 600
+    assert store.consume_operator_login_attempt(
+        second, 10_002, 2, 600, authenticated=True, max_tracked_clients=1
+    ) == 0
