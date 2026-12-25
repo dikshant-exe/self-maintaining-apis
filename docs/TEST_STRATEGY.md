@@ -129,3 +129,9 @@ Still missing: user authentication and read-side authorization, token rotation t
 - Login-throttle limits reject invalid configuration values.
 - A v1 database upgrades through schema versions v2, v3 and v4 while retaining existing request events.
 - The login-fingerprint table refuses new failed-login buckets at its configured hard capacity while continuing to permit a correct operator credential.
+
+
+## Docker Compose smoke verification
+The CI `compose-smoke` job builds and starts the API Steward, Collector and auto-instrumented demo API. It generates isolated per-run ingestion and bootstrap credentials, drives real HTTP requests through the demo API, then authenticates to the operator API and asserts that the expected service, request events and synthetic 5xx responses were persisted. Failure output includes Compose service logs; the stack and its ephemeral database volume are removed at job end.
+
+This verifies the local three-container telemetry path and authenticated read surface. It is not a substitute for production TLS/reverse-proxy testing, sustained load/soak testing, backup/restore drills or multi-host deployment validation.
