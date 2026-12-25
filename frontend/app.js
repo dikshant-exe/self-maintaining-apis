@@ -5,6 +5,8 @@ const state = {
   config: null,
   incidents: [],
   actions: [],
+  actionQuery: '',
+  actionStatusFilter: 'all',
   selectedIncident: null,
   incidentQuery: '',
   incidentStatusFilter: 'all',
@@ -565,11 +567,85 @@ async function runDryRun(id) {
 
 function renderActions() {
   const incidentMap = new Map(state.incidents.map((incident) => [incident.id, incident]))
-  const rows = state.actions.length ? state.actions.map((action) => `<tr><td><strong>${escapeHtml(action.action_name.replaceAll('_', ' '))}</strong></td><td>${escapeHtml(incidentMap.get(action.incident_id)?.title || `Incident #${action.incident_id}`)}</td><td><span class="action-pill">Simulated · not executed</span><small>${escapeHtml(action.policy_version || 'legacy')} · ${action.requested_by_user_id ? `User #${action.requested_by_user_id}` : 'Legacy / unbound'}</small></td><td><details><summary>${(action.preconditions || []).length} preconditions · ${(action.postconditions || []).length} postconditions</summary><small>Before: ${escapeHtml((action.preconditions || []).join(' · '))}</small><small>After: ${escapeHtml((action.postconditions || []).join(' · '))}</small></details></td><td class="muted">${dateTime(action.created_at)}</td></tr>`).join('') : '<tr><td colspan="5"><div class="empty-state"><strong>No action records yet</strong><p>Select an incident and record a dry-run to create an auditable simulation.</p></div></td></tr>'
-  root.innerHTML = `${pageHeading('GOVERNED AUTOMATION', 'Action center', 'Proposed operations and audit history. Execution stays disabled until approval, timeout, abort and verification safeguards are complete.')}
-    <div class="action-banner"><div class="action-banner-icon">⌑</div><div><strong>Production execution is disabled by design.</strong><p>The current build can record a simulated owner notification only. No infrastructure credentials or live action adapters are configured. Idempotency and evidence recording are implemented for simulations. Human approval, scoped execution permissions, expiry, concurrency limits, an abort switch and post-action verification remain prerequisites for any real action.</p></div></div>
-    <section class="panel"><div class="panel-heading"><div><div class="panel-title">Action audit history</div><div class="panel-subtitle">Persistent records from the local control plane</div></div><span class="planned-tag">${state.actions.length} records</span></div><div class="table-wrap"><table class="action-table"><thead><tr><th>ACTION</th><th>RELATED INCIDENT</th><th>RESULT / ACTOR</th><th>POLICY CHECKS</th><th>CREATED</th></tr></thead><tbody>${rows}</tbody></table></div></section>
-    <section class="panel" style="margin-top:14px"><div class="panel-heading"><div><div class="panel-title">Execution policy boundaries</div><div class="panel-subtitle">Current capabilities and blocked operations</div></div></div><div class="policy-grid"><div class="policy-item"><span style="color:var(--mint)">✓</span><strong>Allowed now</strong><p>Read service health, inspect evidence and record a dry-run notification.</p></div><div class="policy-item"><span style="color:var(--red)">⊘</span><strong>Blocked by design</strong><p>Restart workloads, scale services, deploy code, alter traffic or mutate customer data.</p></div><div class="policy-item"><span style="color:var(--blue)">↗</span><strong>Before real actions</strong><p>Allowlist, least-privilege credentials, approval expiry, audit, rollback and verification.</p></div></div></section>`
+  const actions = [...state.actions].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+  const simulatedCount = actions.filter((action) => action.status === 'simulated').length
+  const actorBoundCount = actions.filter((action) => action.requested_by_user_id != null).length
+  const filtered = actions.filter((action) => {
+    const incident = incidentMap.get(action.incident_id)
+    const query = state.actionQuery.trim().toLowerCase()
+    const searchable = [
+      action.action_name, action.policy_version, action.id, action.incident_id,
+      incident?.title, incident?.service, action.requested_by_user_id,
+    ].join(' ').toLowerCase()
+    const matchesQuery = !query || searchable.includes(query)
+    const matchesStatus = state.actionStatusFilter === 'all' || action.status === state.actionStatusFilter
+    return matchesQuery && matchesStatus
+  })
+  const rows = filtered.length ? filtered.map((action) => {
+    const incident = incidentMap.get(action.incident_id)
+    const preconditions = Array.isArray(action.preconditions) ? action.preconditions : []
+    const postconditions = Array.isArray(action.postconditions) ? action.postconditions : []
+    const status = action.status || 'unknown'
+    const actor = action.requested_by_user_id != null ? `User #${action.requested_by_user_id}` : 'Legacy / unbound'
+    const incidentLabel = incident?.title || `Incident #${action.incident_id}`
+    const evidence = [
+      ['Policy version', action.policy_version || 'legacy'],
+      ['Record ID', `#${action.id}`],
+      ['Actor', actor],
+      ['Idempotency key', action.idempotency_key || 'Not recorded (legacy record)'],
+      ['Recorded at', dateTime(action.created_at)],
+    ]
+    return `<tr>
+      <td><strong class="action-name">${escapeHtml(action.action_name.replaceAll('_', ' '))}</strong><small class="action-record-id">Record #${escapeHtml(action.id)}</small></td>
+      <td><button class="action-incident-link" data-open-action-incident="${Number(action.incident_id)}">${escapeHtml(incidentLabel)}</button><small class="action-record-id">${escapeHtml(incident?.service || 'Incident no longer available')}</small></td>
+      <td><span class="action-pill">${escapeHtml(status === 'simulated' ? 'Simulated · not executed' : status)}</span><small class="action-record-id">${escapeHtml(actor)}</small></td>
+      <td><details class="action-evidence"><summary>${preconditions.length} preconditions · ${postconditions.length} postconditions</summary>
+        <div class="action-evidence-body"><div class="action-evidence-facts">${evidence.map(([label, value]) => `<div><small>${escapeHtml(label)}</small><strong>${escapeHtml(value)}</strong></div>`).join('')}</div>
+        <div class="action-condition-columns"><div><strong>Required before</strong>${preconditions.length ? `<ul>${preconditions.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<p>No preconditions recorded.</p>'}</div>
+        <div><strong>Expected after</strong>${postconditions.length ? `<ul>${postconditions.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<p>No postconditions recorded.</p>'}</div></div>
+        <p class="action-evidence-note">This record documents a policy simulation. It does not prove that an external notification or infrastructure change occurred.</p>
+      </div></details></td>
+      <td class="muted">${dateTime(action.created_at)}</td>
+    </tr>`
+  }).join('') : `<tr><td colspan="5"><div class="empty-state"><strong>${actions.length ? 'No matching records' : 'No action records yet'}</strong><p>${actions.length ? 'Try a different search term or status filter.' : 'Select an open incident and record a dry-run to create the first auditable simulation.'}</p>${actions.length ? '<button class="button button-quiet" id="clear-action-filters">Clear filters</button>' : ''}</div></td></tr>`
+  root.innerHTML = `${pageHeading('GOVERNED AUTOMATION', 'Action center', 'Inspect policy decisions and the evidence retained for every recorded simulation.')}
+    <div class="action-banner"><div class="action-banner-icon">⌑</div><div><strong>Live execution is disabled.</strong><p>Only the allowlisted owner-notification simulation can be recorded. No notification is sent and no production system is changed. Real execution remains blocked pending approval, scoped credentials, expiry, concurrency controls, an abort mechanism and verified postconditions.</p></div></div>
+    <div class="action-summary-strip">
+      <div><span>TOTAL RECORDS</span><strong>${number(actions.length)}</strong></div>
+      <div><span>SIMULATIONS</span><strong>${number(simulatedCount)}</strong></div>
+      <div><span>ACTOR ATTRIBUTED</span><strong>${number(actorBoundCount)}</strong></div>
+      <div><span>LIVE ACTIONS</span><strong>0</strong></div>
+    </div>
+    <section class="panel action-history-panel"><div class="panel-heading"><div><div class="panel-title">Simulation audit log</div><div class="panel-subtitle">Newest first · up to 100 retained records from the control plane</div></div><span class="planned-tag">${filtered.length} / ${actions.length}</span></div>
+      <div class="action-toolbar"><label class="action-search"><span aria-hidden="true">⌕</span><input id="action-search" type="search" placeholder="Search action, incident, actor or policy…" value="${escapeHtml(state.actionQuery)}" aria-label="Search action records"></label>
+      <label class="action-filter"><span>RECORD TYPE</span><select id="action-status-filter" aria-label="Filter action records"><option value="all"${state.actionStatusFilter === 'all' ? ' selected' : ''}>All records</option><option value="simulated"${state.actionStatusFilter === 'simulated' ? ' selected' : ''}>Simulations</option></select></label>
+      <span class="action-result-count">Showing ${number(filtered.length)} of ${number(actions.length)}</span></div>
+      <div class="table-wrap"><table class="action-table"><thead><tr><th>ACTION</th><th>RELATED INCIDENT</th><th>OUTCOME / ACTOR</th><th>POLICY EVIDENCE</th><th>RECORDED</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </section>
+    <section class="panel action-boundaries-panel"><div class="panel-heading"><div><div class="panel-title">Policy boundaries</div><div class="panel-subtitle">What this build permits, rejects and still requires</div></div></div><div class="policy-grid"><div class="policy-item"><span style="color:var(--mint)">✓</span><strong>Available</strong><p>Read service health, inspect incident evidence and persist an idempotent owner-notification simulation.</p></div><div class="policy-item"><span style="color:var(--red)">⊘</span><strong>Rejected</strong><p>Restart workloads, scale services, deploy code, alter traffic or mutate customer data.</p></div><div class="policy-item"><span style="color:var(--blue)">↗</span><strong>Required before execution</strong><p>Explicit approval, least-privilege credentials, expiry, concurrency limits, abort controls and post-action verification.</p></div></div></section>`
+  $('#action-search')?.addEventListener('input', (event) => {
+    state.actionQuery = event.currentTarget.value
+    const cursor = event.currentTarget.selectionStart
+    renderActions()
+    const next = $('#action-search')
+    next?.focus()
+    next?.setSelectionRange(cursor, cursor)
+  })
+  $('#action-status-filter')?.addEventListener('change', (event) => {
+    state.actionStatusFilter = event.currentTarget.value
+    renderActions()
+  })
+  $('#clear-action-filters')?.addEventListener('click', () => {
+    state.actionQuery = ''
+    state.actionStatusFilter = 'all'
+    renderActions()
+  })
+  root.querySelectorAll('[data-open-action-incident]').forEach((button) => button.addEventListener('click', () => {
+    state.selectedIncident = Number(button.dataset.openActionIncident)
+    state.recommendation = null
+    navTo('incidents')
+  }))
+  bindShared()
 }
 
 async function createOperatorUser(event) {
