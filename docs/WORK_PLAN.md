@@ -69,3 +69,6 @@ Deliverables: a simple interface that makes system state and action risk obvious
 
 ## Definition of done
 A task is done only when code, tests, documentation, failure behavior and acceptance evidence agree. A green test suite is necessary but not sufficient for production readiness.
+
+
+A local dotenv token rotation helper is implemented and tested. It does not integrate with remote secret managers or perform process restarts.
