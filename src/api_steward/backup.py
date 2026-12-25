@@ -52,7 +52,7 @@ def backup_database(
             with closing(sqlite3.connect(temporary, timeout=10)) as backup_db:
                 source_db.backup(backup_db, pages=256, sleep=0.05)
 
-        with closing(sqlite3.connect(f"file:{temporary.as_posix()}?mode=ro", uri=True)) as check_db:
+        with closing(sqlite3.connect(temporary.resolve().as_uri() + "?mode=ro", uri=True)) as check_db:
             result = check_db.execute("PRAGMA integrity_check").fetchone()
         if result is None or result[0] != "ok":
             raise BackupError(f"backup integrity check failed: {result[0] if result else 'no result'}")
@@ -75,3 +75,31 @@ def backup_database(
         Path(f"{temporary}-journal").unlink(missing_ok=True)
         Path(f"{temporary}-wal").unlink(missing_ok=True)
         Path(f"{temporary}-shm").unlink(missing_ok=True)
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Create a verified SQLite online backup.")
+    parser.add_argument("source", help="Path to the live SQLite database")
+    parser.add_argument("destination", help="New backup file path")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace an existing regular backup file",
+    )
+    arguments = parser.parse_args()
+    try:
+        created = backup_database(
+            arguments.source,
+            arguments.destination,
+            overwrite=arguments.overwrite,
+        )
+    except (BackupError, FileExistsError) as exc:
+        parser.error(str(exc))
+    print(f"Verified SQLite backup created: {created}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
