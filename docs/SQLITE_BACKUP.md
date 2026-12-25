@@ -29,3 +29,7 @@ The restore command verifies the source backup, copies it through SQLite's backu
 For an operational cutover, validate the restored database and application configuration first. Then stop the application and every process that can open the database, preserve the active database and its `-wal`/`-shm` sidecars, and perform a deployment-specific swap with a rollback path. Never replace a live database or copy only the main database file while WAL mode is active.
 
 Automated restore-to-new-path and round-trip integrity tests are covered in CI. A production-like stop/swap/rollback drill, backup scheduling, off-host retention and recovery-time measurement remain release gates.
+
+
+## Live database CI verification
+The Compose CI job also backs up the running API Steward database, restores the backup to a separate path inside the container, and verifies integrity, schema version and retained event records. This exercises the online backup path against a live WAL-mode database. It deliberately does not swap the restored file into the active data path; a deployment-specific stop/swap/rollback drill remains necessary.
