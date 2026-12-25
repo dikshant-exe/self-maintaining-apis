@@ -20,7 +20,7 @@
 | SSRF through user-supplied monitor URL | Access to internal metadata/private services | No arbitrary URL probing in prototype; future strict target registration, DNS/IP validation, redirect restrictions and egress policy |
 | Credential leakage in telemetry | Account compromise | Never accept/store credentials or auth headers; redact before persistence/export |
 | Malicious or malformed telemetry | Resource exhaustion or false incidents | Strict schema, payload limits, rate limits, event-size caps and per-service quotas |
-| High-cardinality route labels | Storage and memory exhaustion | Require normalized route templates, enforce a per-service distinct-route cap (default 500) over the event-retention window and reject additions atomically; continue to add ingestion quotas and telemetry sampling |
+| High-cardinality route labels | Storage and memory exhaustion | Require normalized route templates, enforce a per-service distinct-route cap (default 500) over the event-retention window and reject additions atomically; enforce per-service request/event budgets; telemetry sampling remains future work |
 | Duplicate/replayed events | Incorrect SLI and repeated action | Idempotency keys, time-window checks and action locks |
 | Prompt injection in logs/error text | LLM follows hostile instructions | Treat telemetry as untrusted data; no direct tool execution; strict typed outputs |
 | Compromised integration token | Unauthorized infrastructure changes | Least privilege, scoped service accounts, rotation and adapter-specific permissions |
@@ -34,7 +34,7 @@
 - Operator sessions store only a SHA-256 token hash; each request reloads the account role and active state. Password changes and account deactivation revoke that account's sessions.
 - Account and legacy operator login failures are counted in SQLite by a keyed client-address fingerprint; raw IP addresses are not persisted. The default is eight failures per 15-minute window with HTTP 429 / Retry-After.
 - Retain reverse-proxy rate limiting for shared deployments; a per-client app-level limit is not a defense against distributed credential guessing.
-- Viewer/operator/admin permissions and admin account management are implemented. Tenant isolation and durable user-attributed action audit remain future requirements.
+- Viewer/operator/admin permissions and admin account management are implemented. Tenant isolation and tamper-evident/immutable audit retention remain future requirements; dry-run records currently capture the requesting account ID and policy evidence.
 - TLS for network transport.
 - No secrets in logs or event schemas.
 - Explicit CORS policy for browser UI.
@@ -48,9 +48,9 @@
 |---|---|---|
 | Oversized OTLP export | Memory/CPU exhaustion | Request body cap via MAX_OTLP_BODY_BYTES; bounded parser (5,000 spans/request); per-service request/event quota; gateway rate limits still needed before shared deployment |
 | Sensitive span attributes | Credentials or user data enter storage | Strict allowlist; discard headers, query strings, events, exception text and arbitrary attributes |
-| Raw path cardinality | Storage/metrics explosion and possible personal data | Prefer http.route; missing route maps to /__unmatched__; normalized API rejects query strings; add quotas later |
+| Raw path cardinality | Storage/metrics explosion and possible personal data | Prefer http.route; missing route maps to /__unmatched__; normalized API rejects query strings; per-service request/event budgets and route caps are enforced |
 | Non-server span double counting | Misleading request/error SLIs | SERVER spans feed request SLIs; CLIENT spans are stored separately as redacted dependency evidence and never counted as inbound requests |
-| Forged service identity | False attribution and noisy incidents | Service-scoped bearer token mapping, constant-time token comparison and one-service export boundary; rotate tokens and use TLS outside loopback development |
+| Forged service identity | False attribution and noisy incidents | Service-scoped bearer token mapping, constant-time token comparison and one-service export boundary; local dotenv rotation helper exists; use TLS outside loopback development |
 | Malformed timestamps | False time-window evaluation | Require timezone-aware times and reject too-future or too-old event times |
 
 Body-size limits do not replace authentication, rate limiting or network isolation. The OTLP endpoint must not be exposed publicly.
