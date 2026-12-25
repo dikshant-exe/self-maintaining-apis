@@ -20,6 +20,15 @@ exporters:
     encoding: json
     compression: none
     timeout: 10s
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 500
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 300s
     headers:
       Authorization: "Bearer ${env:API_STEWARD_DEMO_INGEST_TOKEN}"
 
