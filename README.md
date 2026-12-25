@@ -157,3 +157,6 @@ The OTLP receiver accepts JSON encoding, not binary protobuf. SERVER spans with 
 ## SQLite backups
 
 Use `python -m api_steward.backup <database-path> <backup-path>` to create an integrity-checked online backup, including committed WAL data. The destination directory must exist and existing files are not overwritten unless `--overwrite` is supplied. Use `python -m api_steward.backup --restore <backup-path> <new-database-path>` to restore and verify a separate database copy without replacing a live database. See [SQLite backup operations](docs/SQLITE_BACKUP.md); scheduled backups and production cutover/rollback drills are not implemented.
+
+
+The sample OpenTelemetry Collector configurations use a bounded in-memory exporter queue (500 batches) and retry transient export failures for up to five minutes. This improves short-outage tolerance but does not survive Collector restarts or guarantee delivery when the queue remains full; see [test strategy](docs/TEST_STRATEGY.md).
