@@ -85,3 +85,7 @@ The login-throttle table has a 10,000-fingerprint ceiling. At capacity, new unkn
 - The helper prints the new token once for installation in the matching Collector secret. It does not call the running API, update a remote secret manager, or restart processes.
 - Coordinate Collector secret/config and API environment updates, then restart both processes. The currently running API continues accepting the old token until it reloads the updated map; after restart, the new token is required.
 - Never commit dotenv files or put generated credentials in CI output, tickets or source control. Compose demo rotation uses `API_STEWARD_DEMO_INGEST_TOKEN`, not the generic service-token map helper.
+
+
+## Collector delivery limits
+The sample exporters use a bounded in-memory queue and transient retry. This reduces loss during brief receiver interruptions but the queue is lost if the Collector restarts and can fill during sustained outages. The CI outage test covers only short receiver unavailability. Use network isolation and TLS for non-local deployments; persistent queue storage, queue saturation tests and operational alerting remain release-hardening work.
