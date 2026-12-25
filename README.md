@@ -117,7 +117,7 @@ The current release implements the initial observation and deterministic detecti
 - Request/response bodies, credentials, cookies, authorization headers, raw network hosts, SQL text and arbitrary span attributes are not accepted or persisted.
 - The SLO is a 5xx-based availability proxy, not a complete business-transaction availability SLI.
 - Configurable retention runs at startup and periodically. SQLite row deletion is not a backup, legal/compliance retention guarantee, or automatic full-file compaction.
-- Docker Compose smoke verification runs in CI: the three services start, real demo requests traverse the Collector, and authenticated API checks confirm persisted request and 5xx telemetry. Sustained load/soak testing and backup/restore testing remain outstanding.
+- Docker Compose smoke verification runs in CI: the three services start, real demo requests traverse the Collector, and authenticated API checks confirm persisted request and 5xx telemetry. A verified SQLite online-backup utility and safety tests are present; restore drills and sustained load/soak testing remain outstanding.
 
 ## Repository map
 
@@ -142,6 +142,7 @@ The current release implements the initial observation and deterministic detecti
 - docs/WORK_PLAN.md
 - docs/ROADMAP.md
 - docs/TEST_STRATEGY.md
+- docs/SQLITE_BACKUP.md
 
 No license has been selected. Decide before representing the repository as an open-source release.
 
@@ -151,3 +152,8 @@ No license has been selected. Decide before representing the repository as an op
 The dashboard's Configuration page shows non-secret ingestion status and copyable setup snippets. For each service, generate a distinct random token (for example, `python -c "import secrets; print(secrets.token_urlsafe(32))"`) and add it to `API_STEWARD_SERVICE_INGEST_TOKENS` as a JSON object mapping the exact `service.name` to its token. Restart API Steward after changing the environment. Configure an OpenTelemetry Collector exporter to send OTLP/HTTP JSON to `/v1/otlp` with `Authorization: Bearer <service-token>`. Do not commit tokens or expose the Collector receiver publicly without authentication and TLS.
 
 The OTLP receiver accepts JSON encoding, not binary protobuf. SERVER spans with supported HTTP status metadata become request events; CLIENT spans are stored separately as redacted dependency evidence. The dashboard reports only the configured credential count, never token values.
+
+
+## SQLite backups
+
+Use `python -m api_steward.backup <database-path> <backup-path>` to create an integrity-checked online backup, including committed WAL data. The destination directory must exist and existing files are not overwritten unless `--overwrite` is supplied. See [SQLite backup operations](docs/SQLITE_BACKUP.md); automated restore and scheduled backup workflows are not implemented.
