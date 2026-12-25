@@ -160,3 +160,14 @@ Use `python -m api_steward.backup <database-path> <backup-path>` to create an in
 
 
 The sample OpenTelemetry Collector configurations use a bounded in-memory exporter queue (500 batches) and retry transient export failures for up to five minutes. This improves short-outage tolerance but does not survive Collector restarts or guarantee delivery when the queue remains full; see [test strategy](docs/TEST_STRATEGY.md).
+
+
+## Rotating a service ingestion token
+
+For deployments that configure `API_STEWARD_SERVICE_INGEST_TOKENS` in a local `.env` file, generate and replace one service token without printing the existing token map:
+
+```bash
+python scripts/rotate_ingest_token.py payments-api --env-file .env
+```
+
+The helper validates the JSON map, preserves other services, writes the dotenv file atomically with owner-only permissions, and prints only the newly generated token. Install the new token in the matching Collector secret/configuration, then restart the API and Collector as a coordinated change. The old token remains active in the running API process until it restarts; avoid committing `.env` or copying tokens into logs. The Compose demo uses its separate `API_STEWARD_DEMO_INGEST_TOKEN` variable and should be rotated through that variable instead.
