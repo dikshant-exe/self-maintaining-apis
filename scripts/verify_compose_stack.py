@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify that the Compose demo's real OTLP traffic is visible through API Steward."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import http.cookiejar
 import json
