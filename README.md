@@ -117,7 +117,7 @@ The current release implements the initial observation and deterministic detecti
 - Request/response bodies, credentials, cookies, authorization headers, raw network hosts, SQL text and arbitrary span attributes are not accepted or persisted.
 - The SLO is a 5xx-based availability proxy, not a complete business-transaction availability SLI.
 - Configurable retention runs at startup and periodically. SQLite row deletion is not a backup, legal/compliance retention guarantee, or automatic full-file compaction.
-- A Docker Compose smoke workflow is being stabilized in CI; sustained load/soak testing and backup/restore testing remain outstanding.
+- Docker Compose smoke verification runs in CI: the three services start, real demo requests traverse the Collector, and authenticated API checks confirm persisted request and 5xx telemetry. Sustained load/soak testing and backup/restore testing remain outstanding.
 
 ## Repository map
 
