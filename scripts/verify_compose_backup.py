@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the online SQLite backup and restore against the live Compose database."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import subprocess
 
