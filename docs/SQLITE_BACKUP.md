@@ -33,3 +33,19 @@ Automated restore-to-new-path and round-trip integrity tests are covered in CI. 
 
 ## Live database CI verification
 The Compose CI job also backs up the running API Steward database, restores the backup to a separate path inside the container, and verifies integrity, schema version and retained event records. This exercises the online backup path against a live WAL-mode database. It deliberately does not swap the restored file into the active data path; a deployment-specific stop/swap/rollback drill remains necessary.
+
+## Scheduled snapshots and bounded local retention
+
+A host scheduler can run the included helper once per day. The backup directory must exist and should be on storage separate from the active database volume:
+
+```bash
+python scripts/backup_sqlite.py /var/lib/api-steward/api-steward.sqlite3 /mnt/backups/api-steward --retention-days 30
+```
+
+Example host crontab entry (adjust paths and service account for the deployment):
+
+```cron
+15 2 * * * cd /opt/api-steward && /opt/api-steward/.venv/bin/python scripts/backup_sqlite.py /var/lib/api-steward/api-steward.sqlite3 /mnt/backups/api-steward --retention-days 30 >> /var/log/api-steward-backup.log 2>&1
+```
+
+The helper creates a UTC timestamped snapshot, verifies it using the online backup routine, then prunes only expired regular files matching its exact prefix and timestamp format. It ignores symlinks, unrelated files and malformed names. Retention defaults to 30 days and is configurable. The scheduler itself is deliberately deployment-managed: configure monitoring for non-zero exit status, protect the backup destination, and copy snapshots off-host for disaster recovery. A local retention policy is not an off-site backup guarantee.
