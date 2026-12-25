@@ -174,3 +174,29 @@
 .incident-list-empty{padding:24px 16px;color:var(--muted);font-size:10px}
 @media(max-width:1050px){.incident-workspace-grid{grid-template-columns:minmax(250px,.85fr) minmax(0,1.15fr)}.incident-toolbar{flex-wrap:wrap}.incident-search{flex-basis:100%}.incident-result-count{margin-left:auto}}
 @media(max-width:760px){.incident-summary-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.incident-summary-strip>div:nth-child(2){border-right:0}.incident-summary-strip>div:nth-child(-n+2){border-bottom:1px solid var(--border)}.incident-workspace-grid{grid-template-columns:minmax(0,1fr)}.incident-stream{border-right:0;border-bottom:1px solid var(--border)}.incident-stream{max-height:360px;overflow:auto}.incident-inspector{min-height:300px}.incident-detail{padding:17px}.incident-toolbar{gap:8px}.incident-filter{flex:1;min-width:0}.incident-filter select{width:100%}.incident-result-count{width:100%;text-align:right}}
+
+
+/* Configuration: make the first real telemetry connection a guided task. */
+.telemetry-setup-panel{padding:20px 22px;margin-bottom:14px}
+.telemetry-setup-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
+.telemetry-setup-head h2{margin:6px 0 7px;font-size:18px;letter-spacing:-.4px}
+.telemetry-setup-head p{max-width:620px;margin:0;color:var(--muted);font-size:10px;line-height:1.65}
+.telemetry-setup-status{display:flex;align-items:center;gap:8px;white-space:nowrap;padding:8px 10px;border:1px solid var(--border);border-radius:6px;color:var(--muted);font-size:9px}
+.telemetry-setup-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:18px 0;border:1px solid var(--border);border-radius:6px;background:var(--surface-2)}
+.telemetry-setup-stats>div{padding:11px 13px;border-right:1px solid var(--border)}
+.telemetry-setup-stats>div:last-child{border-right:0}
+.telemetry-setup-stats span{display:block;color:var(--muted);font:8px 'DM Mono',monospace;letter-spacing:.7px}
+.telemetry-setup-stats strong{display:block;margin-top:6px;font-size:11px;font-weight:600}
+.telemetry-setup-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;row-gap:20px}
+.telemetry-setup-steps article{display:grid;grid-template-columns:27px minmax(0,1fr);gap:11px;align-items:start}
+.setup-step-number{display:grid;place-items:center;width:25px;height:25px;border:1px solid var(--border);border-radius:6px;color:var(--mint);font:9px 'DM Mono',monospace}
+.telemetry-setup-steps article>div:last-child>strong{font-size:10px}
+.telemetry-setup-steps article p{margin:5px 0 8px;color:var(--muted);font-size:9px;line-height:1.6}
+.setup-code{margin:0;padding:9px 10px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--border-soft);border-radius:5px;background:#0e171d;color:#b8d6cd;font:9px/1.65 'DM Mono',monospace}
+.setup-copy{margin-top:6px;font-size:9px}
+.setup-endpoint{display:inline-flex;align-items:center;gap:6px;padding:8px 9px;border:1px solid var(--border);border-radius:5px;color:var(--mint);font:9px 'DM Mono',monospace}
+.telemetry-setup-footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:18px;padding:11px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--muted);font-size:9px}
+.telemetry-setup-footer code{color:var(--text);font:9px 'DM Mono',monospace}
+.telemetry-setup-warning{margin:11px 0 0;color:var(--muted);font-size:9px;line-height:1.6}
+@media(max-width:900px){.telemetry-setup-head{flex-direction:column}.telemetry-setup-status{white-space:normal}.telemetry-setup-steps{column-gap:14px}}
+@media(max-width:620px){.telemetry-setup-panel{padding:16px}.telemetry-setup-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.telemetry-setup-stats>div:nth-child(2){border-right:0}.telemetry-setup-stats>div:nth-child(-n+2){border-bottom:1px solid var(--border)}.telemetry-setup-steps{grid-template-columns:minmax(0,1fr)}.telemetry-setup-footer{align-items:flex-start;flex-direction:column;gap:6px}}
