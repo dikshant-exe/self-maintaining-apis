@@ -200,3 +200,39 @@
 .telemetry-setup-warning{margin:11px 0 0;color:var(--muted);font-size:9px;line-height:1.6}
 @media(max-width:900px){.telemetry-setup-head{flex-direction:column}.telemetry-setup-status{white-space:normal}.telemetry-setup-steps{column-gap:14px}}
 @media(max-width:620px){.telemetry-setup-panel{padding:16px}.telemetry-setup-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.telemetry-setup-stats>div:nth-child(2){border-right:0}.telemetry-setup-stats>div:nth-child(-n+2){border-bottom:1px solid var(--border)}.telemetry-setup-steps{grid-template-columns:minmax(0,1fr)}.telemetry-setup-footer{align-items:flex-start;flex-direction:column;gap:6px}}
+
+
+/* Action center: searchable simulation log and inspectable policy evidence. */
+.action-summary-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 14px;border:1px solid var(--border);border-radius:7px;background:var(--surface)}
+.action-summary-strip>div{padding:13px 16px;border-right:1px solid var(--border)}
+.action-summary-strip>div:last-child{border-right:0}
+.action-summary-strip span{display:block;color:var(--muted);font:8px 'DM Mono',monospace;letter-spacing:.8px}
+.action-summary-strip strong{display:block;margin-top:7px;font:600 18px ui-sans-serif,system-ui,sans-serif}
+.action-history-panel .panel-heading{align-items:center}
+.action-toolbar{display:flex;align-items:center;gap:10px;padding:0 17px 13px}
+.action-search{display:flex;align-items:center;gap:8px;flex:1;min-width:180px;height:35px;padding:0 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--muted)}
+.action-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:var(--text);font:10px inherit}
+.action-search:focus-within{border-color:#5c9886;box-shadow:0 0 0 3px #7de3c21a}
+.action-filter{display:grid;gap:4px;color:var(--muted);font:8px 'DM Mono',monospace;letter-spacing:.7px}
+.action-filter select{height:35px;min-width:135px;padding:0 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);font:10px inherit}
+.action-result-count{margin-left:auto;color:var(--muted);font:9px 'DM Mono',monospace;white-space:nowrap}
+.action-table{min-width:850px}
+.action-table td{vertical-align:top}
+.action-name{display:block;text-transform:capitalize}
+.action-record-id{display:block;margin-top:6px;color:var(--muted);font-size:9px;line-height:1.5}
+.action-incident-link{padding:0;border:0;background:transparent;color:#dbe7e3;text-align:left;font-size:10px;font-weight:600}
+.action-incident-link:hover{color:var(--mint);text-decoration:underline}
+.action-evidence summary{cursor:pointer;color:var(--mint);font-size:9px;white-space:nowrap}
+.action-evidence[open] summary{margin-bottom:11px}
+.action-evidence-body{min-width:290px;max-width:460px;padding:11px;border:1px solid var(--border-soft);border-radius:6px;background:#111c23}
+.action-evidence-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.action-evidence-facts>div{min-width:0}
+.action-evidence-facts small{display:block;color:var(--muted);font:8px 'DM Mono',monospace}
+.action-evidence-facts strong{display:block;margin-top:4px;color:var(--text);font-size:9px;font-weight:550;overflow-wrap:anywhere}
+.action-condition-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:13px;padding-top:11px;border-top:1px solid var(--border)}
+.action-condition-columns>div>strong{font-size:9px}
+.action-condition-columns ul{margin:7px 0 0;padding-left:15px;color:#a9bbb6;font-size:9px;line-height:1.6}
+.action-condition-columns p{color:var(--muted);font-size:9px;line-height:1.5}
+.action-evidence-note{margin:12px 0 0;padding-top:9px;border-top:1px solid var(--border);color:var(--muted);font-size:9px;line-height:1.55}
+.action-boundaries-panel{margin-top:14px}
+@media(max-width:760px){.action-summary-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.action-summary-strip>div:nth-child(2){border-right:0}.action-summary-strip>div:nth-child(-n+2){border-bottom:1px solid var(--border)}.action-toolbar{align-items:stretch;flex-wrap:wrap}.action-search{flex-basis:100%}.action-filter{flex:1}.action-filter select{width:100%}.action-result-count{width:100%;text-align:right}.action-evidence-body{min-width:250px}.action-condition-columns{grid-template-columns:minmax(0,1fr)}}
