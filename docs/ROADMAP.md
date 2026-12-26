@@ -92,7 +92,7 @@ Exit: AI improves investigation speed without changing authorization decisions.
 - [x] Bounded concurrent API regression probe (120 requests, up to 8 workers) in Compose CI; reports p50/p95/p99 and throughput.
 - [x] Persistent file-backed Collector queue in Compose with restart-recovery regression; [ ] queue saturation/soak testing.
 - [ ] Production-like stop/swap/rollback drill, scheduled backup/retention policy and sustained load/soak tests. A non-destructive recovery rehearsal runbook and opt-in bounded local soak probe are implemented; the actual deployment drill and sustained benchmark evidence are still outstanding.
-- [ ] SBOM, dependency scanning and release workflow.
+- [x] Scheduled/push/PR dependency vulnerability audit and full-history secret scanning in CI; [ ] SBOM and release workflow.
 - [ ] Documentation, demo environment and reproducible benchmarks.
 Exit: documented, testable self-hosted release candidate with no unsafe default action path.
 
