@@ -128,7 +128,7 @@ The current release implements the initial observation and deterministic detecti
 - scripts: local OTLP/HTTP demo drivers, telemetry verification and bounded concurrent load probe.
 - docs: product, market, architecture, UX, security, setup, work plan and roadmap.
 - tests: API and ingestion integration tests.
-- .github/workflows: test and syntax-check workflow.
+- .github/workflows: test/syntax checks plus dependency, secret-history and Python static-security scans.
 
 ## Project documents
 
