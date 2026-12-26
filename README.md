@@ -138,6 +138,7 @@ The current release implements the initial observation and deterministic detecti
 - docs/UX_SYSTEM.md
 - docs/OTEL_SETUP.md
 - docs/THREAT_MODEL.md
+- docs/TENANT_ISOLATION_DESIGN.md
 - docs/SAFETY_MODEL.md
 - docs/WORK_PLAN.md
 - docs/ROADMAP.md
