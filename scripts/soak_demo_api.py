@@ -7,7 +7,6 @@ starting requests at the deadline and caps duration, workers and request timeout
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import concurrent.futures
 import math
 import statistics
@@ -15,6 +14,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 
 
 def percentile(values: list[float], fraction: float) -> float:
@@ -38,10 +38,16 @@ def request_once(url: str, timeout: float) -> tuple[float, int | None, str | Non
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1/payments")
-    parser.add_argument("--duration-seconds", type=int, default=60, choices=range(10, 301))
-    parser.add_argument("--concurrency", type=int, default=4, choices=range(1, 17))
-    parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument("--duration-seconds", type=int, default=60, help="Run duration (10–300 seconds)")
+    parser.add_argument("--concurrency", type=int, default=4, help="Fixed worker count (1–16)")
+    parser.add_argument("--timeout", type=float, default=10.0, help="Per-request timeout, at most 10 seconds")
     args = parser.parse_args()
+    if not 10 <= args.duration_seconds <= 300:
+        parser.error("--duration-seconds must be between 10 and 300")
+    if not 1 <= args.concurrency <= 16:
+        parser.error("--concurrency must be between 1 and 16")
+    if not 0 < args.timeout <= 10:
+        parser.error("--timeout must be greater than 0 and no more than 10 seconds")
 
     deadline = time.monotonic() + args.duration_seconds
     results: list[tuple[float, int | None, str | None]] = []
