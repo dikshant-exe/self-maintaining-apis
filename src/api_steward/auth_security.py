@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import secrets
 
-_PASSWORD_SCHEME = "pbkdf2_sha256"
+_PASSWORD_SCHEME = "pbkdf2_sha256"  # nosec B105 - password-hash format identifier, not a credential
 _PASSWORD_ITERATIONS = 310_000
 _SALT_BYTES = 16
 
