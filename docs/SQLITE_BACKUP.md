@@ -28,7 +28,7 @@ The restore command verifies the source backup, copies it through SQLite's backu
 
 For an operational cutover, validate the restored database and application configuration first. Then stop the application and every process that can open the database, preserve the active database and its `-wal`/`-shm` sidecars, and perform a deployment-specific swap with a rollback path. Never replace a live database or copy only the main database file while WAL mode is active.
 
-Automated restore-to-new-path and round-trip integrity tests are covered in CI. A production-like stop/swap/rollback drill, backup scheduling, off-host retention and recovery-time measurement remain release gates.
+Automated restore-to-new-path and round-trip integrity tests are covered in CI. A production-like stop/swap/rollback drill, backup scheduling, off-host retention and recovery-time measurement remain release gates. See [RECOVERY_DRILL.md](RECOVERY_DRILL.md) for a non-destructive rehearsal procedure and the evidence required before a deployment-specific cutover.
 
 
 ## Live database CI verification
