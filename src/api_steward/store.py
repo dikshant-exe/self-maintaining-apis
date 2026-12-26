@@ -364,7 +364,7 @@ class Store:
                 if active_admins <= 1:
                     raise ValueError("cannot demote or deactivate the last active administrator")
             cursor = db.execute(
-                f"UPDATE operator_users SET {', '.join(assignments)} WHERE id = ?",
+                f"UPDATE operator_users SET {', '.join(assignments)} WHERE id = ?",  # nosec B608 - assignment names are fixed literals; values are bound
                 values,
             )
             if cursor.rowcount == 1 and (is_active is False or password_hash is not None):
@@ -468,7 +468,7 @@ class Store:
                 rows = db.execute(
                     f"""SELECT DISTINCT route FROM events
                         WHERE service = ? AND observed_at >= ?
-                          AND route IN ({placeholders})""",
+                          AND route IN ({placeholders})""",  # nosec B608 - placeholders are generated; route values are bound
                     (service, route_cutoff, *chunk),
                 ).fetchall()
                 found.update(row["route"] for row in rows)
@@ -1077,7 +1077,7 @@ class Store:
                            SUM(CASE WHEN status_code BETWEEN 500 AND 599 THEN 1 ELSE 0 END) AS errors_5xx,
                            AVG(latency_ms) AS average_latency_ms,
                            MAX(observed_at) AS latest_event_at
-                    FROM events WHERE {where}""",
+                    FROM events WHERE {where}""",  # nosec B608 - where uses fixed fragments; values are bound
                 params,
             ).fetchone()
         return {
