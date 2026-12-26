@@ -16,6 +16,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  static-analysis:
+    name: Python static security analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Bandit
+        run: python -m pip install bandit
+      # Binding the API to all interfaces is intentional inside the container;
+      # deployment exposure is constrained by the Compose port binding and network boundary.
+      - name: Scan application code
+        run: bandit --quiet --recursive src/api_steward --skip B104
+
   dependency-audit:
     name: Python dependency vulnerability audit
     runs-on: ubuntu-latest
