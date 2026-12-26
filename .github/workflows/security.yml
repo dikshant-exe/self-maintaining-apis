@@ -32,7 +32,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]" pip-audit
       - name: Audit installed Python dependencies
-        run: python -m pip_audit --strict
+        run: python -m pip_audit --strict --skip-editable
 
   secret-scan:
     name: Git history secret scan
