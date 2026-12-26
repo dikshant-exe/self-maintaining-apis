@@ -1,0 +1,18 @@
+title = "API Steward secret scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exact deterministic dummy credentials used only by automated tests"
+paths = [
+  '''^tests/.*''',
+]
+regexTarget = "secret"
+regexes = [
+  '''^operator-test-secret-0123456789abcdef-012345$''',
+  '''^operator-secret-0123456789abcdef-012345$''',
+  '''^shared-secret-0123456789abcdef-012345$''',
+  '''^checkout-test-token-0123456789abcdef-012345$''',
+  '''^rotated-operator-secret-0123456789abcdef$''',
+]
