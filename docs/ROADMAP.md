@@ -35,6 +35,7 @@ Status: first trace-ingestion vertical slice implemented.
 - [x] Correlate SERVER request spans with CLIENT dependency spans using trace and parent-span identity.
 - [x] Add dependency redaction, route-cardinality caps and atomic per-service ingestion quotas.
 - [ ] Add explicit telemetry sampling controls.
+- [x] Configure bounded Collector exporter queues with a persistent file-backed Compose queue and retry/backoff; exercise delivery after a brief receiver outage and Collector restart in Compose CI.
 - [x] Build and run the three-service Compose stack in CI; send real instrumented requests through the Collector and verify persisted request/5xx events through authenticated API reads.
 Exit: a developer can instrument a local FastAPI app with minimal application changes.
 
@@ -81,16 +82,17 @@ Exit: AI improves investigation speed without changing authorization decisions.
 
 ## M7 — Hardening and release candidate
 - [x] Multi-user authentication and role-based access: one-time first-admin bootstrap, PBKDF2-SHA256 password login, account-bound sessions, viewer/operator/admin route permissions, admin account management and session revocation tests.
-- [ ] Tenant isolation if hosted/multi-tenant use is validated.
-- [ ] Secrets handling and rotation guidance.
+- [ ] Tenant isolation if hosted/multi-tenant use is validated; design gate and required invariants are documented in [TENANT_ISOLATION_DESIGN.md](TENANT_ISOLATION_DESIGN.md).
+- [x] Local dotenv service-token rotation helper and operator guidance; remote secret-manager integration remains open.
 - [ ] Threat-model review and security testing.
 - [x] SQLite online backup helper with WAL-aware backup, integrity verification, atomic publication and no-overwrite default.
 - [x] Upgrade regression tests from every supported starting schema version v1-v6 to schema v7.
 - [x] Restore-to-new-path command and round-trip integrity/safety tests.
+- [x] Compose CI backs up the live SQLite database, restores to a separate path and verifies schema, integrity and retained telemetry.
 - [x] Bounded concurrent API regression probe (120 requests, up to 8 workers) in Compose CI; reports p50/p95/p99 and throughput.
-- [x] Collector exporter bounded queue and transient retry/backoff configured in both examples; Compose validates config and tests normal delivery.
-- [ ] Persistent Collector queue, outage/saturation recovery test, production-like stop/swap/rollback drill, scheduled backup/retention policy and sustained load/soak tests.
-- [ ] SBOM, dependency scanning and release workflow.
+- [x] Persistent file-backed Collector queue in Compose with restart-recovery regression; [ ] queue saturation/soak testing.
+- [ ] Production-like stop/swap/rollback drill, scheduled backup/retention policy and sustained load/soak tests. A non-destructive recovery rehearsal runbook and opt-in bounded local soak probe are implemented; the actual deployment drill and sustained benchmark evidence are still outstanding.
+- [x] Scheduled/push/PR dependency vulnerability audit and full-history secret scanning in CI; [ ] SBOM and release workflow.
 - [ ] Documentation, demo environment and reproducible benchmarks.
 Exit: documented, testable self-hosted release candidate with no unsafe default action path.
 

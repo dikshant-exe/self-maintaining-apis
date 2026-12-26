@@ -1,0 +1,93 @@
+services:
+  api-steward:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      API_STEWARD_DB: /data/api-steward.sqlite3
+      API_STEWARD_INGEST_AUTH_REQUIRED: "true"
+      API_STEWARD_BOOTSTRAP_ADMIN_USERNAME: ${API_STEWARD_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD: ${API_STEWARD_BOOTSTRAP_ADMIN_PASSWORD:-}
+      API_STEWARD_SERVICE_INGEST_TOKENS: '{"payments-api":"${API_STEWARD_DEMO_INGEST_TOKEN:?Set API_STEWARD_DEMO_INGEST_TOKEN in .env}"}'
+      API_STEWARD_MAX_INGEST_REQUESTS_PER_MINUTE: "120"
+      API_STEWARD_MAX_INGEST_EVENTS_PER_MINUTE: "6000"
+      API_STEWARD_MAX_ROUTES_PER_SERVICE: "500"
+      API_STEWARD_EVENT_RETENTION_DAYS: "30"
+      API_STEWARD_RESOLVED_INCIDENT_RETENTION_DAYS: "90"
+      API_STEWARD_DRY_RUN_RETENTION_DAYS: "180"
+      API_STEWARD_RETENTION_CLEANUP_INTERVAL_SECONDS: "3600"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - api-steward-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  otel-collector:
+    image: api-steward-otel-collector:0.167.0
+    build:
+      context: .
+      dockerfile: examples/Dockerfile.collector
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    environment:
+      API_STEWARD_DEMO_INGEST_TOKEN: ${API_STEWARD_DEMO_INGEST_TOKEN:?Set API_STEWARD_DEMO_INGEST_TOKEN in .env}
+    volumes:
+      - ./examples/otel-collector.compose.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - otel-collector-queue:/var/lib/otelcol/storage
+    ports:
+      - "127.0.0.1:13133:13133"
+    healthcheck:
+      test:
+        - CMD
+        - /otelcol-contrib
+        - validate
+        - --config=/etc/otelcol-contrib/config.yaml
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      api-steward:
+        condition: service_healthy
+    restart: unless-stopped
+  demo-api:
+    build:
+      context: .
+      dockerfile: examples/Dockerfile.demo
+    environment:
+      OTEL_SERVICE_NAME: payments-api
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_BSP_SCHEDULE_DELAY: 1000
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  api-steward-data:
+  otel-collector-queue:

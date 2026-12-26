@@ -54,7 +54,7 @@
 - OTLP body limits are enforced while streaming.
 - NaN and infinite p95 latency thresholds are rejected.
 
-Still missing: token rotation tooling, sustained large-volume/soak tests, Collector retry/backpressure validation, a production-like restore stop/swap/rollback drill, scheduled backup/retention, and any live action adapter. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
+Still missing: sustained large-volume/soak tests, a production-like restore stop/swap/rollback drill, deployment setup/monitoring for the documented host backup schedule, off-host backup replication, queue saturation testing and any live action adapter. A local dotenv token rotation helper and bounded Collector retry queue are implemented; the Compose queue is file-backed and tested across a Collector restart. A bounded 120-request concurrent API probe now runs in Compose CI; it reports latency percentiles and throughput but is not a sustained performance benchmark. An opt-in fixed-concurrency soak probe (`scripts/soak_demo_api.py`) is available for local Compose runs, capped at five minutes and 16 workers; it reports status counts, transport errors, latency percentiles and throughput without asserting machine-specific latency targets. User authentication/read-side authorization and parent-span-to-server-request correlation are implemented and covered by tests. Route-cardinality caps, event/dependency retention and versioned SQLite migrations through schema v7 are implemented. The three-service Compose stack is built and exercised in CI with real instrumented traffic and authenticated API verification.
 
 
 ## v0.3 ingestion security regressions
@@ -143,12 +143,20 @@ This verifies the local three-container telemetry path and authenticated read su
 - Existing destinations are refused by default; explicit overwrite is separately tested.
 - Backup tests cover invalid/missing sources, same-path rejection, WAL consistency and owner-only file permissions on POSIX systems.
 - Upgrade tests exercise each supported starting schema version v1 through v6 to current schema v7 and assert preservation of representative event, incident and dry-run records.
-- Restore-to-new-path round-trip tests verify source and restored integrity and preserve records; existing destination and corrupt backup cases are rejected. A production-like stop/swap/rollback drill, scheduled backup automation, backup retention policy and sustained load/soak testing remain release gaps.
+- Restore-to-new-path round-trip tests verify source and restored integrity and preserve records; existing destination and corrupt backup cases are rejected. A production-like stop/swap/rollback drill, deployment installation and monitoring of the documented host schedule, off-host backup replication and sustained load/soak testing remain release gaps. The timestamped snapshot helper and bounded local retention pruning have unit coverage.
 
 
 ## Bounded concurrent API load probe
 The Compose CI stack runs `scripts/load_demo_api.py` with 120 concurrent requests at a maximum of eight workers. It reports p50/p95/p99 latency, throughput, HTTP status classes and transport errors. The probe fails on transport errors or unexpected non-2xx responses. It is a short regression probe on the demo API, not a capacity claim, soak test or production benchmark.
 
 
-## Collector retry and backpressure
-Both example Collector configurations enable the OTLP/HTTP exporter's bounded in-memory sending queue (500 batches, two consumers) and retry transient export failures with exponential backoff for up to five minutes. Compose CI validates the Collector configuration at startup and exercises end-to-end delivery. The queue is intentionally memory-only: Collector restarts and sustained queue saturation can still lose telemetry. A persistent queue, outage-injection test and measured saturation/recovery test remain future hardening work.
+## Service-token rotation helper
+Tests cover replacing one service token while preserving other services, adding a missing service entry, malformed/duplicate mappings, duplicate dotenv keys, unsafe service names, symlink refusal and owner-only output permissions. The helper is a local dotenv editor only; remote secret-manager updates and coordinated process restarts remain operator responsibilities.
+
+
+## Collector retry and short-outage regression
+The Compose Collector uses a bounded 500-batch file-backed sending queue on a dedicated named volume with two consumers and retries transient failures for up to five minutes. CI pauses API Steward while the demo API generates instrumented requests, restarts the Collector while the receiver is unavailable, resumes the receiver, and verifies queued events arrive through the authenticated API. This tests recovery across a Collector restart during a brief outage; disk failure/exhaustion, queue saturation and outages beyond the retry window remain untested. The standalone example remains memory-backed unless persistent storage is configured.
+
+
+## Live Compose backup/restore regression
+After real telemetry and the bounded load probe, CI runs the online backup helper against the running API Steward SQLite database, restores that backup to a separate path inside the container, and verifies `PRAGMA integrity_check`, schema version 7 and preservation of at least ten request events. The active database is never replaced. This is a live-database round trip, not a stop/swap/rollback or host-volume disaster-recovery drill.

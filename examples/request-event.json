@@ -1,0 +1,9 @@
+{
+  "event_id": "demo-request-0001",
+  "service": "checkout-api",
+  "route": "/v1/checkout",
+  "method": "POST",
+  "status_code": 503,
+  "latency_ms": 842.7,
+  "observed_at": "2026-12-23T12:00:00Z"
+}
