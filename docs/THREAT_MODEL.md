@@ -39,7 +39,7 @@
 - Browser responses include `nosniff`, frame-denial, restrictive referrer and permissions policies; authenticated API and metrics responses are marked `Cache-Control: no-store`.
 - No secrets in logs or event schemas.
 - Explicit CORS policy for browser UI.
-- Dependency updates and secret scanning in CI.
+- Weekly Dependabot update checks are configured for Python dependencies and GitHub Actions. The repository CI does not yet run a dedicated dependency-vulnerability or secret-scanning tool; add and verify those checks before a release.
 - Dry-run action records capture the requesting account and policy evidence; human approvals, live-action audit records and tamper-evident retention are not implemented.
 - Separate read and write credentials. Health/readiness probes are intentionally public; apply network controls and avoid exposing detailed metrics without operator authentication.
 - Safe defaults: no action adapter installed or enabled by default.
