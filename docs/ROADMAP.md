@@ -82,7 +82,7 @@ Exit: AI improves investigation speed without changing authorization decisions.
 
 ## M7 — Hardening and release candidate
 - [x] Multi-user authentication and role-based access: one-time first-admin bootstrap, PBKDF2-SHA256 password login, account-bound sessions, viewer/operator/admin route permissions, admin account management and session revocation tests.
-- [ ] Tenant isolation if hosted/multi-tenant use is validated.
+- [ ] Tenant isolation if hosted/multi-tenant use is validated; design gate and required invariants are documented in [TENANT_ISOLATION_DESIGN.md](TENANT_ISOLATION_DESIGN.md).
 - [x] Local dotenv service-token rotation helper and operator guidance; remote secret-manager integration remains open.
 - [ ] Threat-model review and security testing.
 - [x] SQLite online backup helper with WAL-aware backup, integrity verification, atomic publication and no-overwrite default.
