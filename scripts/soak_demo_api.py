@@ -7,6 +7,7 @@ starting requests at the deadline and caps duration, workers and request timeout
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import concurrent.futures
 import math
 import statistics
@@ -89,7 +90,7 @@ def main() -> int:
         print(
             "HTTP status counts: "
             + ", ".join(
-                f"{status}={statuses.count(status)}" for status in sorted(set(statuses))
+                f"{status}={count}" for status, count in sorted(Counter(statuses).items())
             )
         )
     if transport_errors:
