@@ -40,7 +40,7 @@
 - No secrets in logs or event schemas.
 - Explicit CORS policy for browser UI.
 - Dependency updates and secret scanning in CI.
-- Audit log for all approvals and actions.
+- Dry-run action records capture the requesting account and policy evidence; human approvals, live-action audit records and tamper-evident retention are not implemented.
 - Separate read and write credentials. Health/readiness probes are intentionally public; apply network controls and avoid exposing detailed metrics without operator authentication.
 - Safe defaults: no action adapter installed or enabled by default.
 
