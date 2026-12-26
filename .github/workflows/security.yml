@@ -28,7 +28,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install Bandit
-        run: python -m pip install bandit
+        run: python -m pip install "bandit==1.9.4"
       # Binding the API to all interfaces is intentional inside the container;
       # deployment exposure is constrained by the Compose port binding and network boundary.
       - name: Scan application code
