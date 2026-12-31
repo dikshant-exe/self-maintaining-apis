@@ -1196,18 +1196,53 @@ class Store:
             )
             return review_id, False
 
-    def get_action_review(self, review_id: int) -> dict[str, Any] | None:
+    @staticmethod
+    def _expire_action_reviews(db: sqlite3.Connection, now: datetime) -> None:
+        timestamp = now.astimezone(timezone.utc).isoformat()
+        expired = db.execute(
+            """SELECT id FROM action_reviews
+               WHERE state IN ('pending_review', 'approved') AND expires_at <= ?""",
+            (timestamp,),
+        ).fetchall()
+        for row in expired:
+            review_id = int(row["id"])
+            db.execute(
+                "UPDATE action_reviews SET state = 'expired' WHERE id = ?",
+                (review_id,),
+            )
+            db.execute(
+                """INSERT INTO action_review_audit
+                   (review_id, event, actor_user_id, details_json, occurred_at)
+                   VALUES (?, 'expired', NULL, '{}', ?)""",
+                (review_id, timestamp),
+            )
+
+    def get_action_review(
+        self,
+        review_id: int,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_action_reviews(db, now or datetime.now(timezone.utc))
             row = db.execute(
                 "SELECT * FROM action_reviews WHERE id = ?",
                 (review_id,),
             ).fetchone()
         return dict(row) if row is not None else None
 
-    def list_action_reviews(self, limit: int = 100) -> list[dict[str, Any]]:
+    def list_action_reviews(
+        self,
+        limit: int = 100,
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
         if not 1 <= limit <= 500:
             raise ValueError("limit must be between 1 and 500")
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_action_reviews(db, now or datetime.now(timezone.utc))
             rows = db.execute(
                 "SELECT * FROM action_reviews ORDER BY id DESC LIMIT ?",
                 (limit,),
