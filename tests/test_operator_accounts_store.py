@@ -8,10 +8,10 @@ import pytest
 from api_steward.store import Store
 
 
-def test_operator_account_migration_creates_schema_version_seven(tmp_path):
+def test_operator_account_migration_creates_schema_version_eight(tmp_path):
     store = Store(str(tmp_path / "accounts.sqlite3"))
 
-    assert store.schema_version() == 7
+    assert store.schema_version() == 8
     with store.connect() as db:
         columns = {
             row["name"]
@@ -111,7 +111,7 @@ def test_schema_v5_upgrade_adds_user_binding_without_losing_legacy_sessions(tmp_
         db.execute("PRAGMA user_version = 5")
 
     upgraded = Store(database_path)
-    assert upgraded.schema_version() == 7
+    assert upgraded.schema_version() == 8
     with upgraded.connect() as db:
         columns = {row["name"] for row in db.execute("PRAGMA table_info(operator_sessions)")}
         row = db.execute(
@@ -259,7 +259,7 @@ def test_schema_v6_upgrade_adds_policy_audit_fields_and_preserves_dry_runs(tmp_p
         db.execute("PRAGMA user_version = 6")
 
     upgraded = Store(database_path)
-    assert upgraded.schema_version() == 7
+    assert upgraded.schema_version() == 8
     action = upgraded.list_dry_runs()[0]
     assert action["action_name"] == "notify_owner"
     assert action["policy_version"] == "policy-v1"
