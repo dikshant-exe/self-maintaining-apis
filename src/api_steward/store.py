@@ -46,7 +46,7 @@ class Store:
     def initialize(self) -> None:
         with self.connect() as db:
             current_schema = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if current_schema > 7:
+            if current_schema > 8:
                 raise RuntimeError(
                     f"Database schema version {current_schema} is newer than this application supports"
                 )
