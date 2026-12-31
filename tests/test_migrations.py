@@ -92,7 +92,7 @@ def test_each_legacy_schema_version_upgrades_to_current_without_losing_records(
         db.execute(f"PRAGMA user_version = {starting_version}")
 
     upgraded = Store(database_path)
-    assert upgraded.schema_version() == 7
+    assert upgraded.schema_version() == 8
     with upgraded.connect() as db:
         assert tuple(db.execute(
             "SELECT service, route, status_code FROM events WHERE event_id = 'kept-event'"
