@@ -23,6 +23,10 @@ class IncidentNotOpen(ValueError):
     """Raised when an action is requested for an incident that is not open."""
 
 
+class SimulationsDisabled(RuntimeError):
+    """Raised when the durable global simulation gate is closed or unavailable."""
+
+
 class Store:
     """Small SQLite store for the single-node development and self-hosted prototype."""
 
@@ -1110,6 +1114,167 @@ class Store:
                 "SELECT * FROM action_dry_runs ORDER BY id DESC LIMIT 100"
             ).fetchall()
         return [self._dry_run_to_dict(row) for row in rows]
+
+    def create_action_review(
+        self,
+        simulation_id: int,
+        action_digest: str,
+        idempotency_key: str,
+        *,
+        created_by_user_id: int | None,
+        now: datetime,
+        expires_at: datetime,
+    ) -> tuple[int, bool]:
+        """Create one review bound to an immutable simulation digest."""
+        if (
+            len(action_digest) != 64
+            or any(character not in "0123456789abcdef" for character in action_digest)
+        ):
+            raise ValueError("action_digest must be a lowercase SHA-256 hex digest")
+        if not 8 <= len(idempotency_key) <= 128:
+            raise ValueError("invalid review idempotency key")
+        created = now.astimezone(timezone.utc)
+        expiry = expires_at.astimezone(timezone.utc)
+        if expiry <= created:
+            raise ValueError("review expiry must be in the future")
+        created_text = created.isoformat()
+        expiry_text = expiry.isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            control = db.execute(
+                "SELECT simulations_enabled FROM system_controls WHERE id = 1"
+            ).fetchone()
+            if control is None or control["simulations_enabled"] != 1:
+                raise SimulationsDisabled("Simulations are disabled or the safety control is unavailable")
+            simulation = db.execute(
+                "SELECT id FROM action_dry_runs WHERE id = ?",
+                (simulation_id,),
+            ).fetchone()
+            if simulation is None:
+                raise ValueError("simulation does not exist")
+            existing = db.execute(
+                """SELECT id, simulation_id, action_digest FROM action_reviews
+                   WHERE idempotency_key = ?""",
+                (idempotency_key,),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    int(existing["simulation_id"]) != simulation_id
+                    or existing["action_digest"] != action_digest
+                ):
+                    raise IdempotencyConflict("Review idempotency key was used for a different review")
+                return int(existing["id"]), True
+            existing_simulation = db.execute(
+                """SELECT id, action_digest FROM action_reviews
+                   WHERE simulation_id = ?""",
+                (simulation_id,),
+            ).fetchone()
+            if existing_simulation is not None:
+                if existing_simulation["action_digest"] != action_digest:
+                    raise IdempotencyConflict("Simulation review digest does not match the existing review")
+                return int(existing_simulation["id"]), True
+            cursor = db.execute(
+                """INSERT INTO action_reviews
+                   (simulation_id, action_digest, state, created_by_user_id,
+                    created_at, expires_at, idempotency_key)
+                   VALUES (?, ?, 'pending_review', ?, ?, ?, ?)""",
+                (
+                    simulation_id,
+                    action_digest,
+                    created_by_user_id,
+                    created_text,
+                    expiry_text,
+                    idempotency_key,
+                ),
+            )
+            review_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO action_review_audit
+                   (review_id, event, actor_user_id, details_json, occurred_at)
+                   VALUES (?, 'created', ?, '{}', ?)""",
+                (review_id, created_by_user_id, created_text),
+            )
+            return review_id, False
+
+    def get_action_review(self, review_id: int) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM action_reviews WHERE id = ?",
+                (review_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_action_reviews(self, limit: int = 100) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT * FROM action_reviews ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def transition_action_review(
+        self,
+        review_id: int,
+        target_state: str,
+        *,
+        actor_user_id: int | None,
+        now: datetime,
+    ) -> dict[str, Any] | None:
+        """Apply one legal review transition and its audit event atomically."""
+        if target_state not in {"approved", "rejected", "aborted"}:
+            raise ValueError("unsupported review transition")
+        timestamp = now.astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM action_reviews WHERE id = ?",
+                (review_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            current_state = row["state"]
+            if current_state in {"pending_review", "approved"} and timestamp >= row["expires_at"]:
+                db.execute(
+                    "UPDATE action_reviews SET state = 'expired' WHERE id = ?",
+                    (review_id,),
+                )
+                db.execute(
+                    """INSERT INTO action_review_audit
+                       (review_id, event, actor_user_id, details_json, occurred_at)
+                       VALUES (?, 'expired', ?, '{}', ?)""",
+                    (review_id, actor_user_id, timestamp),
+                )
+                updated = db.execute(
+                    "SELECT * FROM action_reviews WHERE id = ?",
+                    (review_id,),
+                ).fetchone()
+                return dict(updated)
+            allowed = {
+                "pending_review": {"approved", "rejected", "aborted"},
+                "approved": {"aborted"},
+            }
+            if target_state not in allowed.get(current_state, set()):
+                return dict(row)
+            approved_by = actor_user_id if target_state == "approved" else row["approved_by_user_id"]
+            db.execute(
+                """UPDATE action_reviews
+                   SET state = ?, approved_by_user_id = ?
+                   WHERE id = ? AND state = ?""",
+                (target_state, approved_by, review_id, current_state),
+            )
+            db.execute(
+                """INSERT INTO action_review_audit
+                   (review_id, event, actor_user_id, details_json, occurred_at)
+                   VALUES (?, ?, ?, '{}', ?)""",
+                (review_id, target_state, actor_user_id, timestamp),
+            )
+            updated = db.execute(
+                "SELECT * FROM action_reviews WHERE id = ?",
+                (review_id,),
+            ).fetchone()
+            return dict(updated)
 
     def simulations_enabled(self) -> bool:
         """Fail closed if the durable simulation control is absent or unreadable."""
