@@ -232,6 +232,55 @@ class Store:
                 db.execute("PRAGMA user_version = 7")
                 db.commit()
 
+            if current_schema < 8:
+                db.execute("BEGIN IMMEDIATE")
+                db.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS action_reviews (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        simulation_id INTEGER NOT NULL UNIQUE,
+                        action_digest TEXT NOT NULL CHECK(length(action_digest) = 64),
+                        state TEXT NOT NULL CHECK(
+                            state IN ('pending_review', 'approved', 'rejected', 'expired', 'aborted')
+                        ),
+                        created_by_user_id INTEGER REFERENCES operator_users(id) ON DELETE SET NULL,
+                        approved_by_user_id INTEGER REFERENCES operator_users(id) ON DELETE SET NULL,
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        idempotency_key TEXT NOT NULL UNIQUE,
+                        FOREIGN KEY(simulation_id) REFERENCES action_dry_runs(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_action_reviews_state_expiry
+                        ON action_reviews(state, expires_at);
+                    CREATE TABLE IF NOT EXISTS action_review_audit (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        review_id INTEGER NOT NULL,
+                        event TEXT NOT NULL,
+                        actor_user_id INTEGER REFERENCES operator_users(id) ON DELETE SET NULL,
+                        details_json TEXT NOT NULL DEFAULT '{}',
+                        occurred_at TEXT NOT NULL,
+                        FOREIGN KEY(review_id) REFERENCES action_reviews(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_action_review_audit_review_time
+                        ON action_review_audit(review_id, occurred_at);
+                    CREATE TABLE IF NOT EXISTS system_controls (
+                        id INTEGER PRIMARY KEY CHECK(id = 1),
+                        simulations_enabled INTEGER NOT NULL CHECK(simulations_enabled IN (0, 1)),
+                        updated_at TEXT NOT NULL,
+                        updated_by_user_id INTEGER REFERENCES operator_users(id) ON DELETE SET NULL
+                    );
+                    """
+                )
+                db.execute(
+                    """INSERT INTO system_controls
+                       (id, simulations_enabled, updated_at, updated_by_user_id)
+                       VALUES (1, 1, ?, NULL)
+                       ON CONFLICT(id) DO NOTHING""",
+                    (datetime.now(timezone.utc).isoformat(),),
+                )
+                db.execute("PRAGMA user_version = 8")
+                db.commit()
+
     def schema_version(self) -> int:
         with self.connect() as db:
             return int(db.execute("PRAGMA user_version").fetchone()[0])
@@ -1061,6 +1110,58 @@ class Store:
                 "SELECT * FROM action_dry_runs ORDER BY id DESC LIMIT 100"
             ).fetchall()
         return [self._dry_run_to_dict(row) for row in rows]
+
+    def simulations_enabled(self) -> bool:
+        """Fail closed if the durable simulation control is absent or unreadable."""
+        try:
+            with self.connect() as db:
+                row = db.execute(
+                    "SELECT simulations_enabled FROM system_controls WHERE id = 1"
+                ).fetchone()
+            return row is not None and row["simulations_enabled"] in (0, 1) and bool(row["simulations_enabled"])
+        except (sqlite3.Error, TypeError, ValueError):
+            return False
+
+    def set_simulations_enabled(
+        self,
+        enabled: bool,
+        *,
+        actor_user_id: int | None,
+        now: datetime,
+    ) -> None:
+        """Persist the global simulation gate; disabling also aborts outstanding reviews."""
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        timestamp = now.astimezone(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT INTO system_controls
+                   (id, simulations_enabled, updated_at, updated_by_user_id)
+                   VALUES (1, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                       simulations_enabled = excluded.simulations_enabled,
+                       updated_at = excluded.updated_at,
+                       updated_by_user_id = excluded.updated_by_user_id""",
+                (int(enabled), timestamp, actor_user_id),
+            )
+            if not enabled:
+                pending = db.execute(
+                    """SELECT id FROM action_reviews
+                       WHERE state IN ('pending_review', 'approved')"""
+                ).fetchall()
+                for row in pending:
+                    review_id = int(row["id"])
+                    db.execute(
+                        "UPDATE action_reviews SET state = 'aborted' WHERE id = ?",
+                        (review_id,),
+                    )
+                    db.execute(
+                        """INSERT INTO action_review_audit
+                           (review_id, event, actor_user_id, details_json, occurred_at)
+                           VALUES (?, 'aborted_by_global_disable', ?, '{}', ?)""",
+                        (review_id, actor_user_id, timestamp),
+                    )
 
     def summary_since(
         self, since: datetime, service: str | None = None, until: datetime | None = None
