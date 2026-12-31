@@ -1,0 +1,10 @@
+# Deterministic, non-production test fixtures flagged by the generic-api-key rule.
+# Fingerprints are scoped to exact historical findings; new findings remain blocking.
+de577b261243c8e0b327bba6a567ff4006b8b311:tests/test_api.py:generic-api-key:1453
+1f2eaf0bc0b277cba0e62b953d96502c7e6ae5a6:tests/test_api.py:generic-api-key:1236
+1f2eaf0bc0b277cba0e62b953d96502c7e6ae5a6:tests/test_api.py:generic-api-key:1242
+156849c79e49af53737b4d24e428b05e7ab3c038:tests/conftest.py:generic-api-key:32
+156849c79e49af53737b4d24e428b05e7ab3c038:tests/test_settings.py:generic-api-key:72
+156849c79e49af53737b4d24e428b05e7ab3c038:tests/test_api.py:generic-api-key:1077
+156849c79e49af53737b4d24e428b05e7ab3c038:tests/test_api.py:generic-api-key:1166
+156849c79e49af53737b4d24e428b05e7ab3c038:tests/test_api.py:generic-api-key:1199

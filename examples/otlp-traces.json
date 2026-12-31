@@ -1,0 +1,29 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          { "key": "service.name", "value": { "stringValue": "orders-api" } }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "0af7651916cd43dd8448eb211c80319c",
+              "spanId": "b7ad6b7169203331",
+              "kind": "SPAN_KIND_SERVER",
+              "startTimeUnixNano": "1798032000000000000",
+              "endTimeUnixNano": "1798032000125000000",
+              "attributes": [
+                { "key": "http.request.method", "value": { "stringValue": "GET" } },
+                { "key": "http.response.status_code", "value": { "intValue": "503" } },
+                { "key": "http.route", "value": { "stringValue": "/v1/orders/{order_id}" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
